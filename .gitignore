@@ -1,0 +1,32 @@
+# Python / runtime
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ptc-repl-*
+
+# Local config & logs (may contain API keys or machine paths)
+config.json
+logs/
+captures/
+*.log
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Large/local development material not part of the product
+reference/
+analysis/
+tools/
+legacy_click_version/
+*.7z
+*.zip
+*.exe
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

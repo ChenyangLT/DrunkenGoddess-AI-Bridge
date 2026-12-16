@@ -1,0 +1,9 @@
+# 正式运行（源码方式）
+PySide6>=6.6
+requests>=2.31
+Pillow>=10.0
+pywin32>=306
+# 打包
+pyinstaller>=6.0
+# 可选：scripts/ 下旧调试脚本（OCR/图像）需要
+# numpy, opencv-python, rapidocr-onnxruntime

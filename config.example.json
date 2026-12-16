@@ -1,0 +1,29 @@
+{
+  "ai": {
+    "provider": "ollama",
+    "base_url": "http://127.0.0.1:19100",
+    "model": "qwen3.5:9b",
+    "api_key": "",
+    "temperature": 0.2,
+    "planner_max_predict": 360,
+    "timeout_seconds": 240
+  },
+  "panel": {
+    "placement": "independent",
+    "side": "right",
+    "topmost": true,
+    "independent_width": 1040,
+    "organize_game_window": true
+  },
+  "game": {
+    "window_titles": [
+      "酒鬼女神的酒诡"
+    ],
+    "steam_appid": "4150720",
+    "install_dir": ""
+  },
+  "ui": {
+    "default_mode": "human"
+  },
+  "ollama_launcher": ""
+}
