@@ -3,7 +3,7 @@
 import os, sys, shutil, subprocess, time, ctypes, json, re, threading
 from pathlib import Path
 APP_NAME = '酒诡 AI 桥'
-VERSION = '3.0.2'
+VERSION = '3.0.3'
 
 def resource_root() -> Path:
     if getattr(sys, 'frozen', False):

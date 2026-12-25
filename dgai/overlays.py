@@ -50,6 +50,7 @@ class FloatingOverlay(QWidget):
         self._clickable = False
         self._collapsed = False
         self._peek = False
+        self._show_true = False
         self._width = 372
         self.setFixedWidth(self._width)
         outer = QVBoxLayout(self); outer.setContentsMargins(6, 6, 6, 6); outer.setSpacing(0)
@@ -94,10 +95,11 @@ class FloatingOverlay(QWidget):
 
     # ---------- basic state ----------
     def _is_allowed_peek(self) -> bool:
-        return bool(self._peek)
+        return bool(self._peek or self._show_true)
 
-    def set_peek(self, flag: bool):
+    def set_peek(self, flag: bool, show_true: bool = False):
         self._peek = bool(flag)
+        self._show_true = bool(show_true)
         if flag:
             self.badge.setText('非公平透视')
             self.badge.setObjectName('ovBadgeWarn'); self.badge.style().unpolish(self.badge); self.badge.style().polish(self.badge)
@@ -189,15 +191,15 @@ class FloatingOverlay(QWidget):
             y = st.get('you') or {}; f = st.get('femme') or {}
             tno = int(st.get('turn_raw') or 0) + 1
             phase = {'bottle_draft': '审酒单', 'card_play': '出牌', 'glasses': '选杯', 'rule_screen': '梵诡规则'}.get(st.get('phase'), '等待画面')
-            cups = []
+            cups = []; peeked = False
             for g in (st.get('glasses') or []):
                 if g.get('opened') and g.get('alcohol') is not None:
                     cups.append(_fmt_cup(g.get('alcohol')))
                 elif self._is_allowed_peek() and g.get('true_alcohol') is not None:
-                    cups.append('*' + _fmt_cup(g.get('true_alcohol')))
+                    cups.append('*' + _fmt_cup(g.get('true_alcohol'))); peeked = True
                 else:
                     cups.append('?')
-            cup_txt = ('  ·  杯 ' + '/'.join(cups)) if cups else ''
+            cup_txt = ('  ·  杯 ' + '/'.join(cups) + ('（*透视）' if peeked else '')) if cups else ''
             hand = st.get('hand') or []
             hand_txt = ('  ·  手牌 ' + ' '.join(str(c.get('name', '?')) for c in hand[:4])) if hand else ''
             self.lbl_foot.setText(f'第{st.get("round", "—")}轮 T{tno} · {phase} · 你{y.get("alcohol", "—")}/{y.get("alcoholMax", "—")} · 梵{f.get("alcohol", "—")}/{f.get("alcoholMax", "—")}{cup_txt}{hand_txt}')
@@ -209,9 +211,9 @@ class FloatingOverlay(QWidget):
             self.lbl_action.setText(status)
 
     def set_action(self, action: dict, state: dict | None = None):
-        from .dsl import format_action
+        from .dsl import describe_action
         try:
-            line = format_action(action)
+            line = describe_action(action, state)
         except Exception:
             line = str(action.get('action', '…'))
         self.lbl_action.setText(line if line else '等待下一步…')
@@ -276,7 +278,7 @@ class FloatingOverlay(QWidget):
 def _fmt_cup(v):
     try:
         v = float(v)
-        return ('+' + str(int(v))) if v == int(v) else ('+' + str(v))
+        return ('%g°' % v)
     except Exception:
         return str(v)
 
@@ -287,6 +289,7 @@ class OverlayManager(QObject):
         self.cfg = cfg
         self.persist = persist_cb or (lambda: None)
         self._active = set()
+        self._last_state = {}
         self.overlays = {}
         for side in ('player', 'goddess'):
             c = cfg.setdefault('overlays', {}).setdefault(side, {})
@@ -311,16 +314,26 @@ class OverlayManager(QObject):
             ov._apply_config(); ov.apply_clickable()
         self.refresh_visibility()
 
+    def _apply_peek_side(self, side):
+        f = self.cfg.get('fairness') or {}
+        ov = self.overlays.get(side)
+        if ov is None: return
+        ov.set_peek(bool(f.get(SIDE_KEYS.get(side), False)), bool(f.get('show_player', False)))
+
     def set_peek(self):
         for side, ov in self.overlays.items():
-            ov.set_peek(bool((self.cfg.get('fairness') or {}).get(SIDE_KEYS.get(side), False)))
+            self._apply_peek_side(side)
+            try: ov.set_data(self._last_state, None, '')
+            except Exception: pass
 
     def set_model(self, side, model):
         self.overlays[side].set_model(model)
 
     def set_data(self, st):
-        for ov in self.overlays.values():
-            try: ov.set_data(st)
+        self._last_state = st or {}
+        for side, ov in self.overlays.items():
+            self._apply_peek_side(side)
+            try: ov.set_data(self._last_state, None, '')
             except Exception: pass
 
     def set_action(self, side, act, st=None):

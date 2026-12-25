@@ -174,3 +174,53 @@ def dsl_for_phase(phase: str) -> str:
         'glasses': 'select_cup_<1|2|3>',
         'rule_screen': 'accept_rule 或 reroll_rule',
     }.get(phase, 'wait')
+
+
+def describe_action(act: dict, state: dict | None = None) -> str:
+    """Human-friendly Chinese title for an action (never exposes raw DSL to players)."""
+    if not isinstance(act, dict):
+        return ''
+    a = str(act.get('action') or '')
+    st = state or {}
+    hand = st.get('hand') or []
+    try:
+        if a == 'lock':
+            return '锁定三瓶（就是它了）'
+        if a == 'reroll':
+            return '更改酒单'
+        if a == 'end_cards':
+            return '不出牌，点「对决」'
+        if a == 'accept_rule':
+            return '接受这条规则'
+        if a == 'reroll_rule':
+            return '花金币更换规则'
+        if a == 'discard_card':
+            ci = int(act.get('card_index') or 0)
+            nm = hand[ci].get('name', '') if 0 <= ci < len(hand) else ''
+            return ('弃掉第 %d 张手牌' % (ci + 1)) + (('「%s」' % nm) if nm else '')
+        if a == 'play_card':
+            ci = int(act.get('card_index') or 0)
+            nm = hand[ci].get('name', '手牌') if 0 <= ci < len(hand) else '手牌'
+            s = '打出「%s」' % nm
+            tg = act.get('targets') or []
+            if tg:
+                s += '，目标：' + '、'.join('第%d只杯' % (int(t) + 1) for t in tg)
+            return s
+        if a == 'choose_glass':
+            return '选择第 %d 只杯' % (int(act.get('cup', 0)) + 1)
+        if a == 'rank_cups':
+            order = [int(x) + 1 for x in (act.get('order') or [])]
+            return '女神选杯优先级：' + ' → '.join('第%d只' % x for x in order if 1 <= x <= 9)
+        if a == 'choose_option':
+            return '选择第 %d 个选项' % (int(act.get('index', 0)) + 1)
+        if a == 'skip_animation':
+            return '跳过当前演出'
+        if a == 'advance_dialogue':
+            return '推进对话'
+        if a == 'continue_explore':
+            return '继续探索'
+        if a == 'wait':
+            return '等待画面'
+    except Exception:
+        pass
+    return str(a or '')
