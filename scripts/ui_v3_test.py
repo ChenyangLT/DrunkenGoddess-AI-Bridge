@@ -11,7 +11,7 @@ try:
         try:
             win._go(key); app.processEvents(); win.grab().save(f'captures/v3_{key}.png'); out.append('page '+key+' ok '+str(win.stack.currentWidget().__class__.__name__))
         except Exception: out.append('page '+key+' FAIL '+traceback.format_exc())
-    for m in ('auto','goddess','ai_vs_ai','human'):
+    for m in ('auto','goddess','ai_vs_ai','human','peek'):
         try:
             win._select_mode(m, manual=False); app.processEvents(); out.append('mode '+m+' -> '+win.mode+' / '+ctrl.mode)
         except Exception: out.append('mode '+m+' FAIL '+traceback.format_exc())

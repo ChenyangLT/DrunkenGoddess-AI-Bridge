@@ -67,32 +67,58 @@ local function install_bridge_hooks()
         if ok then return v end
         return x
     end
+    local god_fake = {}
+    local function god_free(gg)
+        return PF.Conn.IsValid(gg) and not PF.Conn.IsValid(getf(gg, "SelectedBy")) and PF.Conn.IsValid(getf(gg, "DrinkData"))
+    end
+    local function god_pick_target()
+        if GODDESS_ORDER_OBJS then
+            for _, gg in ipairs(GODDESS_ORDER_OBJS) do
+                if god_free(gg) then return gg end
+            end
+        end
+        if PF.Conn.IsValid(GODDESS_TARGET_OBJ) and god_free(GODDESS_TARGET_OBJ) then return GODDESS_TARGET_OBJ end
+        return nil
+    end
     local function post(ctx, handler, playerArg, bartenderArg)
         local ok, err = pcall(function()
+            -- 还原 pre-hook 时临时标记为“已被玩家选中”的杯子，避免影响后续结算
+            local player = raw(playerArg) or PF.Game.GetPlayer()
+            for _, gg in ipairs(god_fake) do
+                if PF.Conn.IsValid(gg) then
+                    local okA = pcall(function() gg.SelectedBy = nil end)
+                    if not okA then pcall(function() gg:Deselect() end) end
+                end
+            end
+            god_fake = {}
             local glasses = PF.Game.GetGlasses()
             local b = raw(bartenderArg) or PF.Game.GetBartender()
             local bname = objname(b)
             log("HOOK BartenderSelectGlass post mode=" .. tostring(GODDESS_MODE) .. " target=" .. tostring(GODDESS_TARGET) .. " bartender=" .. tostring(bname))
-            local chosen, chosenName
             for i, g in ipairs(glasses) do
                 local sel = getf(g, "SelectedBy")
                 local sn = objname(sel)
                 log(string.format("  glass[%d] sel=%s empty=%s", i-1, tostring(sn), tostring(getf(g, "empty"))))
-                if bname and sn == bname then chosen = g; chosenName = i-1 end
-            end
-            if GODDESS_MODE and GODDESS_TARGET_OBJ and chosenName and glass ~= GODDESS_TARGET_OBJ then
-                local g = GODDESS_TARGET_OBJ
-                if PF.Conn.IsValid(g) and PF.Conn.IsValid(chosen) and PF.Conn.IsValid(b) then
-                    local okD, rD = pcall(function() chosen:Deselect() end)
-                    local okS, rS = pcall(function() g:Select(b) end)
-                    log(string.format("HOOK redirect %d -> %d deselect=%s/%s select=%s/%s", chosenName, GODDESS_TARGET-1, tostring(okD), tostring(rD), tostring(okS), tostring(rS)))
-                end
             end
         end)
         if not ok then log("HOOK post error: " .. tostring(err)) end
     end
     local pre = function(ctx, handler, playerArg, bartenderArg)
-        -- no-op pre-hook; redirect happens in post
+        local ok, err = pcall(function()
+            if not GODDESS_MODE then return end
+            local target = god_pick_target()
+            if not PF.Conn.IsValid(target) then return end
+            local player = raw(playerArg) or PF.Game.GetPlayer()
+            god_fake = {}
+            for _, gg in ipairs(PF.Game.GetGlasses()) do
+                if gg ~= target and PF.Conn.IsValid(gg) and not PF.Conn.IsValid(getf(gg, "SelectedBy")) then
+                    local okA = pcall(function() gg.SelectedBy = player end)
+                    if okA then god_fake[#god_fake + 1] = gg end
+                end
+            end
+            log("HOOK SelectGlass pre mark=" .. tostring(#god_fake) .. " target=" .. tostring(objname(target)))
+        end)
+        if not ok then log("HOOK pre error: " .. tostring(err)) end
     end
     local ok, id, pid = pcall(RegisterHook, "/Script/Bacchus.BCS_BartenderSelectGlassAlgorithmDataAsset:SelectGlass", pre, post)
     local r = id

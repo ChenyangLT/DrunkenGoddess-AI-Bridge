@@ -16,6 +16,7 @@ MODE_LABELS = {
     'auto': '玩家 AI 代打（对抗内置女神）',
     'goddess': '本地女神接管（你 vs 本地女神 AI）',
     'ai_vs_ai': '本地 AI 对 AI（双 AI 接管）',
+    'peek': '纯透视（只显示真实酒度，不启用 AI）',
 }
 BATTLE_PHASES = ('bottle_draft', 'card_play', 'glasses', 'rule_screen')
 ACTION_LABEL = {
@@ -30,6 +31,7 @@ def mode_flags(mode: str) -> dict:
         'player_auto': mode in ('auto', 'ai_vs_ai'),
         'player_advice': mode == 'human',
         'goddess_auto': mode in ('goddess', 'ai_vs_ai'),
+        'peek': mode == 'peek',
     }
 
 def _default_context_limit(provider: str) -> int:
@@ -316,6 +318,10 @@ class BridgeController:
                 if phase != last_phase:
                     self._log('[阶段] ' + self._describe_state(st), 'info')
                     last_phase = phase
+                if self.mode == 'peek':
+                    # 纯透视模式：只读盘，不调用任何模型、不执行任何动作、不跳过演出
+                    time.sleep(0.25)
+                    continue
                 if phase in BATTLE_PHASES:
                     self._last_battle_ts = time.time()
                     last_unknown_since = None

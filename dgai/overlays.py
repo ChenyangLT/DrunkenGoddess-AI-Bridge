@@ -184,6 +184,11 @@ class FloatingOverlay(QWidget):
         h = max(96, min(360, h))
         self.resize(self._width, h)
 
+    def _schedule_refresh(self):
+        # 文本/换行布局要等事件循环下一拍才稳定，立即和延后各刷新一次，避免文字重叠
+        self._refresh_size()
+        QTimer.singleShot(0, self._refresh_size)
+
     # ---------- content ----------
     def set_data(self, state: dict, action: dict | None, status: str = ''):
         st = state or {}; act = action or {}
@@ -209,6 +214,7 @@ class FloatingOverlay(QWidget):
             self.set_action(act, st)
         elif status:
             self.lbl_action.setText(status)
+        self._schedule_refresh()
 
     def set_action(self, action: dict, state: dict | None = None):
         from .dsl import describe_action
@@ -225,7 +231,7 @@ class FloatingOverlay(QWidget):
         self.lbl_reason.setVisible(bool(reason))
         if action.get('_fallback'):
             self.lbl_log.setText('（本地安全策略）')
-        self._refresh_size()
+        self._schedule_refresh()
 
     def set_thinking(self, value: bool):
         if value:
@@ -244,7 +250,7 @@ class FloatingOverlay(QWidget):
         self._recent_logs.append(f'{t}  {text}')
         self._recent_logs = self._recent_logs[-2:]
         self.lbl_log.setText('\n'.join(self._recent_logs))
-        self._refresh_size()
+        self._schedule_refresh()
 
     # ---------- events ----------
     def eventFilter(self, obj, ev):
@@ -370,6 +376,10 @@ class OverlayManager(QObject):
                 ov.hide()
 
     def tick(self):
+        # Self-heal: on some Windows/Qt combinations a parentless Qt.Tool window
+        # can become visible when the main window shows. Re-assert visibility
+        # every tick so disabled / inactive overlays never linger on screen.
+        self.refresh_visibility()
         rect = self._game_rect()
         for side, ov in self.overlays.items():
             if not ov.isVisible(): continue

@@ -1,6 +1,7 @@
-"""酒诡 AI 桥 v3.0.3 —— 横版 PCL 风格单窗口控制台。"""
+"""酒诡 AI 桥 v3.0.4 —— 横版 PCL 风格单窗口控制台。"""
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -28,7 +29,7 @@ from . import installer
 from .vision import ModelClient
 
 APP_TITLE = '酒诡 AI 桥'
-APP_VERSION = 'v3.0.3'
+APP_VERSION = 'v3.0.4'
 GITHUB_URL = 'https://github.com/ChenyangLT/DrunkenGoddess-AI-Bridge'
 
 MODE_TITLES = {
@@ -36,12 +37,14 @@ MODE_TITLES = {
     'auto': '玩家 AI 代打 · 对手为内置梵',
     'goddess': '本地女神 AI 接管 · 我打本地梵',
     'ai_vs_ai': '本地 AI 对 AI · 双侧接管',
+    'peek': '纯透视 · 不启用 AI',
 }
 MODE_DESCS = {
     'human': '你亲自操作游戏，玩家侧 AI 只读盘给建议；需要时按 F9 让 AI 代执行当前这一手。',
     'auto': '玩家侧 AI 自动锁瓶、出牌、选杯、接受规则，对手仍是内置女神；剧情与对话仍由你推进。',
     'goddess': '你操作玩家侧，本地女神 AI 接管内置女神的选杯与策略；公平模式只看你能看到的信息。',
     'ai_vs_ai': '玩家侧和女神侧都由本地 AI 接管，两个悬浮窗分别贴在游戏窗口左右下角；剧情与对话由你推进。',
+    'peek': '只读取并显示杯中真实酒精度，不调用任何模型、不自动操作、不走 AI 建议；正常游戏玩法由你自己来。',
 }
 NAV = [
     ('play', '对弈', '对弈控制台'),
@@ -101,6 +104,7 @@ class MainWindow(QMainWindow):
         self._no_wizard = no_wizard
         self._ai_tab = 'player'
         self._suggestions = {}
+        self._suggestion_actions = {}
         self._thinking = {'player': False, 'goddess': False}
         self._ctx = {'player': {}, 'goddess': {}}
         self._state = {}
@@ -172,7 +176,7 @@ class MainWindow(QMainWindow):
         mrow = QHBoxLayout(); mrow.setSpacing(8)
         ml = QLabel('对弈模式'); ml.setObjectName('meta'); mrow.addWidget(ml)
         self.mode_group = QButtonGroup(self); self.mode_group.setExclusive(True); self.mode_btns = {}
-        for m in ('human', 'auto', 'goddess', 'ai_vs_ai'):
+        for m in ('human', 'auto', 'goddess', 'ai_vs_ai', 'peek'):
             b = QPushButton(MODE_TITLES[m].split(' · ')[0]); b.setObjectName('modeBtn'); b.setCheckable(True); b.setCursor(Qt.PointingHandCursor)
             b.setMinimumHeight(32); b.setToolTip(MODE_DESCS[m]); b.clicked.connect(lambda checked=False, mm=m: self._select_mode(mm, manual=True))
             self.mode_group.addButton(b); self.mode_btns[m] = b; mrow.addWidget(b)
@@ -453,7 +457,9 @@ class MainWindow(QMainWindow):
         side = side or self._ai_tab
         txt = self._suggestions.get(side)
         if not txt:
-            if self._thinking.get(side): txt = 'AI 正在读取盘面、规划下一步…'
+            if self.mode == 'peek':
+                txt = '纯透视模式：不调用任何 AI，也不会自动操作；只显示每只杯子的真实酒精度，正常游玩由你自己完成。'
+            elif self._thinking.get(side): txt = 'AI 正在读取盘面、规划下一步…'
             else: txt = '启动后，AI 的建议、指令与理由会显示在这里。'
         self.ai_view.setHtml(txt)
 
@@ -470,14 +476,20 @@ class MainWindow(QMainWindow):
             self._log_ui(f'[模式] 已切换 → {MODE_TITLES[mode]}', 'info')
             self._save_config()
         active = getattr(self.ctrl, 'active', False)
-        if active:
+        if active and mode != 'peek':
             self.overlay_mgr.set_active_sides(self._active_sides()); self.overlay_mgr.set_peek()
         else:
             self.overlay_mgr.set_active_sides([])
         self._update_ai_tabs_enabled()
+        self._update_policy_buttons()
+        self._update_ctx_cards()
+        self._render_ai_view()
+        self._sync_start_ui()
+        if self._state:
+            self._apply_state(self._state)
 
     def _active_sides(self):
-        return {'human': ['player'], 'auto': ['player'], 'goddess': ['goddess'], 'ai_vs_ai': ['player', 'goddess']}.get(self.mode, ['player'])
+        return {'human': ['player'], 'auto': ['player'], 'goddess': ['goddess'], 'ai_vs_ai': ['player', 'goddess'], 'peek': []}.get(self.mode, ['player'])
 
     def _update_ai_tabs_enabled(self):
         # In human/auto mode the goddess tab stays selectable for history, but is marked inactive visually.
@@ -543,7 +555,10 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence('F9'), self, activated=self._exec_now)
     def _sync_start_ui(self):
         active = getattr(self.ctrl, 'active', False)
-        self.start_btn.setText('■ 暂停 AI 桥 (F8)' if active else '▶ 启动 AI 桥 (F8)')
+        if self.mode == 'peek':
+            self.start_btn.setText('■ 暂停透视读取 (F8)' if active else '▶ 开始透视读取 (F8)')
+        else:
+            self.start_btn.setText('■ 暂停 AI 桥 (F8)' if active else '▶ 启动 AI 桥 (F8)')
         if active:
             self._set_pill(self.pill_bridge, '● 游戏桥运行中', 'good')
         self._update_policy_buttons()
@@ -553,20 +568,33 @@ class MainWindow(QMainWindow):
         w.style().unpolish(w); w.style().polish(w); w.update()
     def _toggle_start(self):
         if getattr(self.ctrl, 'active', False):
-            self.ctrl.stop(); self.overlay_mgr.set_active_sides([]); self._log_ui('[系统] AI 桥已暂停', 'info'); self._sync_start_ui(); return
+            self.ctrl.stop(); self.overlay_mgr.set_active_sides([]); self._log_ui('[系统] 透视读取已暂停' if self.mode == 'peek' else '[系统] AI 桥已暂停', 'info'); self._sync_start_ui(); return
         self.cfg.setdefault('ui', {})['default_mode'] = self.mode
         self.ctrl.set_config(self.cfg); self.ctrl.set_mode(self.mode)
         self.overlay_mgr.apply_config(); self.overlay_mgr.set_active_sides(self._active_sides()); self.overlay_mgr.set_peek()
         self.overlay_mgr.set_model('player', (self.ctrl._ai_cfg('player') if hasattr(self.ctrl, '_ai_cfg') else {}).get('model', '') if False else (self.cfg.get('ai') or {}).get('model', ''))
         self.overlay_mgr.set_model('goddess', (self.cfg.get('ai_goddess') or {}).get('model', '') or (self.cfg.get('ai') or {}).get('model', ''))
-        self.ctrl.start(); self._sync_start_ui(); self._log_ui(f'[系统] AI 桥已启动 · 当前模式：{MODE_TITLES[self.mode]}', 'info')
+        self.ctrl.start(); self._sync_start_ui()
+        if self.mode == 'peek':
+            self._log_ui('[系统] 纯透视读取已启动：只显示真实酒度，不调用 AI、不会自动操作。', 'info')
+        else:
+            self._log_ui(f'[系统] AI 桥已启动 · 当前模式：{MODE_TITLES[self.mode]}', 'info')
         for s in ('player', 'goddess'): self._select_ai_tab('player' if s == 'player' else self._ai_tab)
     def _analyze_now(self):
+        if self.mode == 'peek':
+            self._log_ui('[系统] 纯透视模式不调用 AI；直接看酒杯上的真实度数即可。', 'info'); return
         try: self.ctrl.request_analyze()
         except Exception as e: self._log_ui(f'[错误] {e}', 'error')
         if not getattr(self.ctrl, 'active', False): self._log_ui('[系统] 请先启动 AI 桥再分析', 'info')
     def _exec_now(self):
-        try: self.ctrl.request_execute_suggestion()
+        if self.mode == 'peek':
+            self._log_ui('[系统] 纯透视模式不启用 AI，没有可执行的建议。', 'info'); return
+        if not getattr(self.ctrl, 'active', False):
+            self._log_ui('[系统] 请先启动 AI 桥再执行建议', 'info'); return
+        act = self._suggestion_actions.get('player')
+        if not act:
+            self._log_ui('[系统] 暂无玩家侧 AI 建议；等“立即分析”给出建议后再执行。', 'info'); return
+        try: self.ctrl.request_execute_suggestion(copy.deepcopy(act))
         except Exception as e: self._log_ui(f'[错误] {e}', 'error')
     def _skip_now(self):
         try:
@@ -579,7 +607,7 @@ class MainWindow(QMainWindow):
     def _update_policy_buttons(self):
         active = getattr(self.ctrl, 'active', False)
         for b in (self.analyze_btn, self.exec_btn):
-            b.setEnabled(active or b is self.analyze_btn)
+            b.setEnabled((active or b is self.analyze_btn) and self.mode != 'peek')
         self.exec_btn.setToolTip('F9：让 AI 代执行当前建议（仅在“人机参谋”模式可用）' if self.mode == 'human' else 'F9：立即让 AI 执行它当前给出的建议')
 
     # ---------- events ----------
@@ -597,13 +625,14 @@ class MainWindow(QMainWindow):
         if kind == 'thinking':
             side = data.get('side'); on = bool(data.get('value'))
             if side in self._thinking: self._thinking[side] = on; self.overlay_mgr.set_thinking(side, on)
-            if on: self._suggestions.pop(side, None); self.ai_view.setHtml('AI 正在读取盘面、规划下一步…')
+            if on: self._suggestions.pop(side, None); self._suggestion_actions.pop(side, None); self.ai_view.setHtml('AI 正在读取盘面、规划下一步…')
             elif not self._suggestions.get(side): self._render_ai_view(side)
             return
         if kind == 'ai_clear':
-            side = data.get('side'); self._suggestions.pop(side, None); self._render_ai_view(side); return
+            side = data.get('side'); self._suggestions.pop(side, None); self._suggestion_actions.pop(side, None); self._render_ai_view(side); return
         if kind == 'suggestion':
             side = data.get('side', 'player'); st = data.get('state') or self._state; act = data.get('action') or {}
+            self._suggestion_actions[side] = act
             html = self._format_suggestion(st, act)
             self._suggestions[side] = html
             if side == self._ai_tab: self.ai_view.setHtml(html)
@@ -650,6 +679,8 @@ class MainWindow(QMainWindow):
             self.meta_lbl.setText('醉倒：' + '、'.join(who))
         else:
             self.meta_lbl.setText('')
+        if self.mode == 'peek' and phase not in ('rule_screen',) and not (yc.get('busted') or fc.get('busted')):
+            self.meta_lbl.setText('纯透视开启：显示杯中真实度数，不调用 AI，不自动操作。')
         hand = st.get('hand') or []; hc_count = st.get('hand_count', len(hand))
         if hand:
             parts = []
@@ -676,7 +707,7 @@ class MainWindow(QMainWindow):
             if w is not None: w.deleteLater()
     def _update_cups(self, st):
         self._clear_cups(); cups = st.get('glasses') or []
-        show = bool((self.cfg.get('fairness') or {}).get('show_player', False))
+        show = bool((self.cfg.get('fairness') or {}).get('show_player', False)) or self.mode == 'peek'
         if not cups:
             lab = QLabel('等待发牌'); lab.setObjectName('meta'); self.cups_row.addWidget(lab); return
         for i, g in enumerate(cups[:5]):
@@ -711,6 +742,7 @@ class MainWindow(QMainWindow):
             card = self.ctx_cards[s]; card.update_ctx(ctx, ctx.get('provider'))
             card.set_model(ctx.get('model'), ctx.get('provider'))
             if self._thinking.get(s): card.set_status('思考中…', 'accent')
+            elif self.mode == 'peek': card.set_status('未启用（纯透视）', '')
             elif s == 'goddess' and not (self.mode in ('goddess', 'ai_vs_ai')): card.set_status('未启用', '')
             elif self._suggestions.get(s): card.set_status('建议已就绪', 'good')
             else: card.set_status('待机', '')
@@ -993,7 +1025,7 @@ class MainWindow(QMainWindow):
         html = f'''<html><body style="font-family:'Noto Sans SC','Microsoft YaHei';font-size:13px;color:{txt};">
 <h2 style="color:{accent};margin-top:2px;">三分钟上手</h2>
 <p><b>1. 进入对局</b>：打开游戏并进入一场对局（草稿/出牌/选杯画面）。点顶部 <b>启动 AI 桥 (F8)</b>，看到“游戏桥已连接”即可。</p>
-<p><b>2. 选模式</b>：顶部有四个模式——<b>人机参谋</b>（你玩，AI 给建议，F9 代执行）、<b>玩家 AI 代打</b>（AI 替你打内置梵）、<b>本地女神 AI 接管</b>（你打本地梵）、<b>本地 AI 对 AI</b>（两边都交给 AI，两个悬浮窗分别贴左下/右下）。</p>
+<p><b>2. 选模式</b>：顶部有五个模式——<b>人机参谋</b>（你玩，AI 给建议，F9 代执行）、<b>玩家 AI 代打</b>（AI 替你打内置梵）、<b>本地女神 AI 接管</b>（你打本地梵）、<b>本地 AI 对 AI</b>（两边都交给 AI，两个悬浮窗分别贴左下/右下）、<b>纯透视</b>（不调用任何 AI，只显示杯中真实度数，按 F8 开始/暂停读取）。</p>
 <p><b>3. 模型</b>：到“模型与计费”填 Ollama/OpenAI 兼容/DeepSeek 接口。玩家侧和女神侧可以各用各的模型；女神侧留空会自动沿用玩家侧。保存后上下文条会同步更新。</p>
 <p><b>4. 悬浮窗</b>：到“悬浮窗与公平”打开两侧悬浮窗，可设位置、透明度、鼠标穿透/可点击；拖动后位置会记住。默认公平模式只让 AI 看游戏里你能看到的信息。</p>
 <p><b>5. 记忆</b>：在“记忆”里固定你的偏好，AI 会跨对局、跨会话记住；旧事实会在超过阈值后自动压缩。</p>
@@ -1003,7 +1035,7 @@ class MainWindow(QMainWindow):
 <h3 style="color:{accent};">上下文条与 DeepSeek 峰谷</h3><p>模型返回的真实 token 用量会显示在顶部两张上下文卡里；缺失字段会标“估算”。使用 DeepSeek 时，会显示当前是否高峰、距离切换的倒计时和余额查询（可用规则表与高峰策略）。</p>
 <h3 style="color:{accent};">日志级别</h3><p><b>精简</b>只保留阶段、AI 决策、内部动作和错误；<b>标准</b>额外显示工具与桥信息；<b>调试</b>显示全部并导出。</p>
 <h3 style="color:{accent};">MCP / 外部 AI</h3><p>在“设置”复制 <code>python -m dgai.mcp_server</code>，外部 AI 可通过 MCP 工具读取状态、让 AI 决策、执行动作与读取规则库。短指令与旧 JSON 都兼容。</p>
-<h3 style="color:{accent};">已知限制</h3><p>剧情选项、探索分支、对话默认需要你亲自推进（除非开启“全托管”）；内置女神接管目前仍在内测，优先保证“玩家侧 AI 代打”和“人机参谋”的完整可用。</p>
+<h3 style="color:{accent};">已知限制</h3><p>剧情选项、探索分支、对话默认需要你亲自推进（除非开启“全托管”）；内置女神接管目前仍在内测，优先保证“玩家侧 AI 代打”“人机参谋”和“纯透视”的完整可用。</p>
 </body></html>'''
         self.guide_view.setHtml(html)
 
@@ -1024,6 +1056,28 @@ class MainWindow(QMainWindow):
         return 'play'
 
 
+_INSTANCE_MUTEX = None
+
+
+def _single_instance() -> bool:
+    """Keep one console instance per Windows session, so overlays cannot stack up."""
+    global _INSTANCE_MUTEX
+    if sys.platform != 'win32':
+        return True
+    try:
+        import ctypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateMutexW.restype = ctypes.c_void_p
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        h = k.CreateMutexW(None, False, 'Local\\DGAI_Bridge_Console_v3')
+        if not h:
+            return True
+        _INSTANCE_MUTEX = h
+        return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
 def create_app(argv=None):
     argv = list(sys.argv if argv is None else argv)
     import argparse
@@ -1033,7 +1087,7 @@ def create_app(argv=None):
     app = QApplication.instance() or QApplication(argv)
     app.setApplicationName(APP_TITLE); app.setApplicationVersion(APP_VERSION)
     cfg = load_config()
-    if ns.mode in ('human', 'auto', 'goddess', 'ai_vs_ai'): cfg.setdefault('ui', {})['default_mode'] = ns.mode
+    if ns.mode in ('human', 'auto', 'goddess', 'ai_vs_ai', 'peek'): cfg.setdefault('ui', {})['default_mode'] = ns.mode
     bus = EventBus()
     ctrl = BridgeController(cfg, emit=bus.emit)
     win = MainWindow(cfg, ctrl, bus, initial_mode=cfg.get('ui', {}).get('default_mode'), no_wizard=ns.no_wizard)
@@ -1043,6 +1097,10 @@ def create_app(argv=None):
 
 
 def main(argv=None):
+    if not _single_instance():
+        app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.warning(None, APP_TITLE, '酒诡 AI 桥已经在运行。\n请查看任务栏或副屏上已打开的窗口；如需重启，请先关闭旧的实例。')
+        return
     app, win, ctrl = create_app(argv)
     sys.exit(app.exec())
 
