@@ -82,7 +82,9 @@ class SideContextCard(QFrame):
         self.dot = QLabel('●'); self.dot.setStyleSheet(f'color: {self._color}; font-size: 13px;')
         self.title = QLabel(SIDE_TITLES.get(side, side)); self.title.setObjectName('ctxTitle')
         self.model = QLabel('—'); self.model.setObjectName('ctxModel')
-        self.model.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._model_text = '—'
+        self.model.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.model.setMinimumWidth(0)
         self.provider = QLabel('待命'); self.provider.setObjectName('badgeAccent')
         top.addWidget(self.dot); top.addWidget(self.title); top.addWidget(self.model, 1); top.addWidget(self.provider)
         lay.addLayout(top)
@@ -95,8 +97,8 @@ class SideContextCard(QFrame):
         self.bar.setRange(0, 1000); self.bar.setValue(0); self.bar.setTextVisible(False)
         lay.addWidget(self.bar)
         bot = QHBoxLayout(); bot.setSpacing(6)
-        self.sub = QLabel('输入 0 · 输出 0 · 缓存命中 —'); self.sub.setObjectName('ctxSub')
-        self.status = QLabel('等待请求'); self.status.setObjectName('ctxStat')
+        self.sub = QLabel('输入 0 · 输出 0 · 缓存命中 —'); self.sub.setObjectName('ctxSub'); self.sub.setWordWrap(True)
+        self.status = QLabel('等待请求'); self.status.setObjectName('ctxStat'); self.status.setMinimumWidth(46); self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bot.addWidget(self.sub, 1); bot.addWidget(self.status)
         lay.addLayout(bot)
         self.tariff = QLabel(''); self.tariff.setObjectName('ctxSub'); self.tariff.hide()
@@ -105,9 +107,20 @@ class SideContextCard(QFrame):
         self._status_text = '等待请求'
 
     def set_model(self, model, provider=''):
-        self.model.setText(str(model or '未设置'))
+        self._model_text = str(model or '未设置')
+        self._elide_model()
+        self.model.setToolTip(self._model_text)
         p = str(provider or '').lower()
         self.provider.setText(PROVIDER_SHORT.get(p, 'API' if p else '待命'))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide_model()
+
+    def _elide_model(self):
+        fm = self.model.fontMetrics()
+        w = max(30, self.model.width() - 2)
+        self.model.setText(fm.elidedText(self._model_text, Qt.ElideRight, w))
 
     def set_status(self, text, kind=''):
         self._status_text = text or ''
@@ -145,22 +158,23 @@ class DecorWidget(QWidget):
     TIPS = ['今天也要好好喝酒哦～', '选杯前先看度数，别逞强。', 'F8 暂停，F10 重新读盘，F9 执行建议。', '别让 AI 替你推进对话，它只会打牌。', '记得在“模型与计费”里检查 API Key 哦。', '女神也会紧张，多给她一点压力吧。']
     def __init__(self, image_path: str, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(152)
+        self.setFixedHeight(164)
+        lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(2)
         self._bubble = QLabel('', self); self._bubble.setObjectName('bubble'); self._bubble.setWordWrap(True)
-        self._bubble.setAlignment(Qt.AlignCenter); self._bubble.hide()
-        self._bubble.setGeometry(6, 0, 150, 38)
-        self._img = QLabel('', self); self._img.setPixmap(QPixmap(image_path).scaled(112, 112, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self._img.setFixedSize(118, 118); self._img.setAlignment(Qt.AlignCenter)
+        self._bubble.setAlignment(Qt.AlignCenter); self._bubble.hide(); self._bubble.setMaximumHeight(42)
+        lay.addWidget(self._bubble)
+        self._img = QLabel('', self); self._img.setPixmap(QPixmap(image_path).scaled(108, 108, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self._img.setFixedSize(116, 112); self._img.setAlignment(Qt.AlignCenter)
         self._img.setCursor(Qt.PointingHandCursor); self._img.setToolTip('点我一下')
         self._img.installEventFilter(self)
-        self._anim = QPropertyAnimation(self._img, b'pos', self)
-        self._anim.setDuration(1500); self._anim.setLoopCount(-1); self._anim.setEasingCurve(QEasingCurve.Type.InOutSine)
-        self._anim.setKeyValueAt(0.0, QPoint(16, 26)); self._anim.setKeyValueAt(0.5, QPoint(16, 14)); self._anim.setKeyValueAt(1.0, QPoint(16, 26))
-        self._anim.start()
+        lay.addWidget(self._img, 0, Qt.AlignHCenter)
         self._timer = QTimer(self); self._timer.setSingleShot(True); self._timer.timeout.connect(self._bubble.hide)
     def eventFilter(self, obj, ev):
         if obj is self._img and ev.type() == QEvent.Type.MouseButtonRelease:
-            self._bubble.setText(random.choice(self.TIPS)); self._bubble.show(); self._timer.start(3600)
+            if self._bubble.isVisible():
+                self._bubble.hide(); self._timer.stop()
+            else:
+                self._bubble.setText(random.choice(self.TIPS)); self._bubble.show(); self._timer.start(3600)
         return super().eventFilter(obj, ev)
 
 

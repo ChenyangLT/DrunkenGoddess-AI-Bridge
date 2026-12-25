@@ -59,12 +59,15 @@ class FloatingOverlay(QWidget):
         lay = QVBoxLayout(self.card); lay.setContentsMargins(14, 10, 12, 10); lay.setSpacing(4)
         # header (drag handle)
         self.header = QFrame(); self.header.setObjectName('ovHeader'); self.header.setCursor(Qt.SizeAllCursor)
+        self.header.setFixedHeight(24)
         self.header.installEventFilter(self)
         hl = QHBoxLayout(self.header); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(6)
         self.dot = QLabel('●'); self.dot.setObjectName('ovDot'); self.dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.title = QLabel(SIDE_NAMES.get(side, side)); self.title.setObjectName('ovTitle'); self.title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.model = QLabel(''); self.model.setObjectName('ovModel'); self.model.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.model.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._model_text = ''
+        self.model.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.model.setMinimumWidth(0)
         self.badge = QLabel(''); self.badge.setObjectName('ovBadge'); self.badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.badge.hide()
         self.btn_col = QPushButton('−'); self.btn_col.setObjectName('ovCollapse'); self.btn_col.setFixedHeight(22)
@@ -82,6 +85,7 @@ class FloatingOverlay(QWidget):
         self.lbl_log = QLabel(''); self.lbl_log.setObjectName('ovLog'); self.lbl_log.setWordWrap(True); self.lbl_log.setTextInteractionFlags(Qt.TextSelectableByMouse)
         bl.addWidget(self.lbl_action); bl.addWidget(self.lbl_say); bl.addWidget(self.lbl_reason); bl.addWidget(self.lbl_foot); bl.addWidget(self.lbl_log)
         lay.addWidget(self.body)
+        lay.addStretch(1)
         self._recent_logs = []
         self.set_data({}, {}, '')
         self._apply_config()
@@ -102,7 +106,18 @@ class FloatingOverlay(QWidget):
             self.badge.hide()
 
     def set_model(self, model: str):
-        self.model.setText(str(model or ''))
+        self._model_text = str(model or '')
+        self._elide_model()
+        self.model.setToolTip(self._model_text)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide_model()
+
+    def _elide_model(self):
+        fm = self.model.fontMetrics()
+        w = max(24, self.model.width() - 2)
+        self.model.setText(fm.elidedText(self._model_text, Qt.ElideRight, w))
 
     def _apply_config(self):
         c = self.cfg or {}
@@ -156,10 +171,14 @@ class FloatingOverlay(QWidget):
         if self._collapsed:
             self.resize(self._width, 60)
             return
-        self.layout().activate()
         self.setFixedWidth(self._width)
-        self.adjustSize()
-        h = int(self.sizeHint().height())
+        lay = self.layout()
+        lay.activate()
+        if lay.hasHeightForWidth():
+            h = int(lay.heightForWidth(self._width))
+        else:
+            self.adjustSize()
+            h = int(self.sizeHint().height())
         h = max(96, min(360, h))
         self.resize(self._width, h)
 
@@ -217,6 +236,9 @@ class FloatingOverlay(QWidget):
         if level in ('debug',):
             return
         t = time.strftime('%H:%M:%S')
+        text = str(text or '')
+        if len(text) > 66:
+            text = text[:64] + '…'
         self._recent_logs.append(f'{t}  {text}')
         self._recent_logs = self._recent_logs[-2:]
         self.lbl_log.setText('\n'.join(self._recent_logs))

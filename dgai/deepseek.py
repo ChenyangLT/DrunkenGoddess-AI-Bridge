@@ -57,6 +57,8 @@ def _is_peak_at(dt: _dt.datetime, rules: dict) -> bool:
 def peak_status(rules: Optional[dict] = None, now: Optional[_dt.datetime] = None) -> dict:
     rules = normalize_rules(rules)
     if now is None: now = _dt.datetime.now(TZ)
+    elif isinstance(now, (int, float)): now = _dt.datetime.fromtimestamp(now, TZ)
+    elif not isinstance(now, _dt.datetime): now = _dt.datetime.now(TZ)
     elif now.tzinfo is None: now = now.replace(tzinfo=TZ)
     else: now = now.astimezone(TZ)
     cur = _is_peak_at(now, rules)

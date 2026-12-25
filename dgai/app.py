@@ -1,4 +1,4 @@
-"""酒诡 AI 桥 v3.0 —— 横版 PCL 风格单窗口控制台。"""
+"""酒诡 AI 桥 v3.0.2 —— 横版 PCL 风格单窗口控制台。"""
 from __future__ import annotations
 
 import os
@@ -28,7 +28,7 @@ from . import installer
 from .vision import ModelClient
 
 APP_TITLE = '酒诡 AI 桥'
-APP_VERSION = 'v3.0'
+APP_VERSION = 'v3.0.2'
 GITHUB_URL = 'https://github.com/ChenyangLT/DrunkenGoddess-AI-Bridge'
 
 MODE_TITLES = {
@@ -180,9 +180,11 @@ class MainWindow(QMainWindow):
         self.skip_btn = QPushButton('跳过演出'); self.skip_btn.setObjectName('ghost'); self.skip_btn.setToolTip('接管时主动跳过当前动画/过场（无自动化时不生效）'); self.skip_btn.clicked.connect(self._skip_now)
         self.analyze_btn = QPushButton('立即分析'); self.analyze_btn.setObjectName('ghost'); self.analyze_btn.setToolTip('F10：立即读盘并让玩家侧 AI 重新规划'); self.analyze_btn.clicked.connect(self._analyze_now)
         self.exec_btn = QPushButton('执行建议'); self.exec_btn.setObjectName('ghost'); self.exec_btn.setToolTip('F9：让 AI 代执行当前建议（人机参谋模式）'); self.exec_btn.clicked.connect(self._exec_now)
-        for b in (self.skip_btn, self.analyze_btn, self.exec_btn): mrow.addWidget(b)
         tl.addLayout(mrow)
-        self.mode_desc = QLabel(MODE_DESCS[self.mode]); self.mode_desc.setObjectName('meta'); self.mode_desc.setWordWrap(True); tl.addWidget(self.mode_desc)
+        self.mode_desc = QLabel(MODE_DESCS[self.mode]); self.mode_desc.setObjectName('meta'); self.mode_desc.setWordWrap(True)
+        trow = QHBoxLayout(); trow.setSpacing(8); trow.addWidget(self.mode_desc, 1)
+        for b in (self.skip_btn, self.analyze_btn, self.exec_btn): trow.addWidget(b)
+        tl.addLayout(trow)
         rl.addWidget(top)
         self.stack = QStackedWidget(); rl.addWidget(self.stack, 1)
         self.pages = {}
@@ -221,7 +223,7 @@ class MainWindow(QMainWindow):
         cr = QHBoxLayout(); cr.setSpacing(12)
         self.ctx_cards = {'player': SideContextCard('player'), 'goddess': SideContextCard('goddess')}
         for s in ('player', 'goddess'):
-            self.ctx_cards[s].setMinimumHeight(130); cr.addWidget(self.ctx_cards[s], 1)
+            self.ctx_cards[s].setMinimumHeight(140); cr.addWidget(self.ctx_cards[s], 1)
         box.addLayout(cr)
         card = HoverCard(); v = QVBoxLayout(card); v.setContentsMargins(16, 12, 16, 14); v.setSpacing(8)
         top = QHBoxLayout()
@@ -244,13 +246,13 @@ class MainWindow(QMainWindow):
         box.addWidget(card)
         # AI output
         ac = HoverCard(); av = QVBoxLayout(ac); av.setContentsMargins(16, 10, 16, 12); av.setSpacing(8)
-        ahead = QHBoxLayout(); at = QLabel('AI 输出'); at.setObjectName('sectionTitle'); ah = QLabel('决策 · 理由 · 指令'); ah.setObjectName('meta'); ahead.addWidget(at); ahead.addWidget(ah); ahead.addStretch(1)
+        ahead = QHBoxLayout(); ahead.setSpacing(8); at = QLabel('AI 输出'); at.setObjectName('sectionTitle'); ah = QLabel('决策 · 理由 · 指令'); ah.setObjectName('meta'); ahead.addWidget(at); ahead.addWidget(ah); ahead.addStretch(1)
         self.ai_tab_group = QButtonGroup(self); self.ai_tab_group.setExclusive(True); self.ai_tabs = {}
         for s, nm in (('player', '玩家侧 AI'), ('goddess', '女神侧 AI')):
-            b = QPushButton(nm); b.setObjectName('chipBtn'); b.setCheckable(True); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda checked=False, side=s: self._select_ai_tab(side, manual=True))
+            b = QPushButton(nm); b.setObjectName('chipBtn'); b.setCheckable(True); b.setCursor(Qt.PointingHandCursor); b.setMinimumHeight(26); b.clicked.connect(lambda checked=False, side=s: self._select_ai_tab(side, manual=True))
             self.ai_tab_group.addButton(b); self.ai_tabs[s] = b; ahead.addWidget(b)
         av.addLayout(ahead)
-        self.ai_view = QTextEdit(); self.ai_view.setObjectName('aiView'); self.ai_view.setReadOnly(True); self.ai_view.setMinimumHeight(122); self.ai_view.setMaximumHeight(190)
+        self.ai_view = QTextEdit(); self.ai_view.setObjectName('aiView'); self.ai_view.setReadOnly(True); self.ai_view.setMinimumHeight(136); self.ai_view.setMaximumHeight(230)
         self.ai_view.setHtml('<span class="muted">启动后，AI 的建议、指令与理由会显示在这里。</span>')
         av.addWidget(self.ai_view); box.addWidget(ac)
         # log

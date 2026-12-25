@@ -5,7 +5,7 @@ a = Analysis(
     ['run_app.py'],
     pathex=[],
     binaries=[],
-    datas=[('mods', 'mods'), ('config.json', '.'), ('assets', 'assets'), ('README.md', '.')],
+    datas=[('mods', 'mods'), ('config.json', '.'), ('assets', 'assets'), ('README.md', '.'), ('docs/app_icon.ico', 'docs'), ('docs/app_icon.png', 'docs')],
     hiddenimports=['win32gui', 'win32con'],
     hookspath=[],
     hooksconfig={},

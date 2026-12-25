@@ -17,7 +17,7 @@ local GODDESS_ORDER = nil
 local GODDESS_TARGET_OBJ = nil
 local GODDESS_ORDER_OBJS = nil
 local PENDING_INTERACT = nil
-local objname, getf, call
+local objname, getf, call, ftext
 local function nav_btn_visible(o)
     local v = false
     pcall(function() v = o:IsVisible() == true end)
@@ -113,19 +113,27 @@ local function install_bridge_hooks()
             if not isBart then return end
             local bart = sel
             local glasses = PF.Game.GetGlasses()
+            if isBart then
+                log("GODPOST mode=" .. tostring(GODDESS_MODE) .. " orderN=" .. tostring(GODDESS_ORDER_OBJS and #GODDESS_ORDER_OBJS or -1) .. " targetObj=" .. tostring(GODDESS_TARGET_OBJ ~= nil))
+                for oi, gg in ipairs(GODDESS_ORDER_OBJS or {}) do
+                    local okA, s2 = pcall(function() return getf(gg, "SelectedBy") end)
+                    local okB, em = pcall(function() return getf(gg, "empty") end)
+                    log("  order " .. oi .. " same=" .. tostring(gg == g) .. " sel=" .. tostring(s2) .. " nil=" .. tostring(s2 == nil) .. " empty=" .. tostring(em) .. " valid=" .. tostring(PF.Conn.IsValid(gg)))
+                end
+            end
             local target, targetIdx = nil, nil
             if GODDESS_ORDER_OBJS then
                 for oi, gg in ipairs(GODDESS_ORDER_OBJS) do
                     if PF.Conn.IsValid(gg) and gg ~= g then
                         local s2 = getf(gg, "SelectedBy")
-                        local empty2 = getf(gg, "empty")
-                        if s2 == nil and empty2 ~= true then target = gg; targetIdx = oi - 1; break end
+                        local drink2 = getf(gg, "DrinkData")
+                        if not PF.Conn.IsValid(s2) and PF.Conn.IsValid(drink2) then target = gg; targetIdx = oi - 1; break end
                     end
                 end
             elseif PF.Conn.IsValid(GODDESS_TARGET_OBJ) and GODDESS_TARGET_OBJ ~= g then
                 local s2 = getf(GODDESS_TARGET_OBJ, "SelectedBy")
-                local empty2 = getf(GODDESS_TARGET_OBJ, "empty")
-                if s2 == nil and empty2 ~= true then target = GODDESS_TARGET_OBJ; targetIdx = (GODDESS_TARGET or 1) - 1 end
+                local drink2 = getf(GODDESS_TARGET_OBJ, "DrinkData")
+                if not PF.Conn.IsValid(s2) and PF.Conn.IsValid(drink2) then target = GODDESS_TARGET_OBJ; targetIdx = (GODDESS_TARGET or 1) - 1 end
             end
             if not PF.Conn.IsValid(target) or target == g then return end
             redirecting = true
@@ -139,7 +147,7 @@ local function install_bridge_hooks()
     local okG, gid, gpid = pcall(RegisterHook, "/Script/Bacchus.BCS_Glass:Select", gpre, gpost)
     log("hook BCS_Glass:Select -> " .. tostring(okG) .. " " .. tostring(gid) .. " " .. tostring(gpid))
 end
-local function ftext(v)
+ftext = function(v)
     if v == nil then return nil end
     local ok, s = pcall(function() return v:ToString() end)
     if ok and s ~= nil then return tostring(s) end
@@ -733,10 +741,15 @@ local function process_commands()
                 local target = nil
                 if idx then target = objs[idx + 1] end
                 if not PF.Conn.IsValid(target) then
+                    local fallback = nil
                     for _, ob in ipairs(objs) do
                         local tn = ftext(getf(ob, "InteractActionText")) or ""
-                        if getf(ob, "bIsInteracted") ~= true and tn ~= "" and (want == "" or string.find(tn, want, 1, true)) then target = ob; break end
+                        if tn ~= "" and (want == "" or string.find(tn, want, 1, true)) then
+                            if getf(ob, "bIsInteracted") ~= true then target = ob; break end
+                            if not fallback then fallback = ob end
+                        end
                     end
+                    if not PF.Conn.IsValid(target) then target = fallback end
                 end
                 if not PF.Conn.IsValid(target) then
                     target = getf(ss, "CurrentInteractingObject")
@@ -749,7 +762,7 @@ local function process_commands()
                         local dx, dy = pl.X - ol.X, pl.Y - ol.Y
                         local d = math.sqrt(dx * dx + dy * dy)
                         if d < 0.01 then dx, dy, d = 1, 0, 1 end
-                        local dest = 130
+                        local dest = 110
                         pl.X = ol.X + dx / d * dest
                         pl.Y = ol.Y + dy / d * dest
                         local okM, rm = pcall(function() return sp:K2_SetActorLocation(pl, false, {}, true) end)
