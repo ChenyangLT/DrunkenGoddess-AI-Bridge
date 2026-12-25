@@ -14,6 +14,8 @@ log("DGAI loading")
 local GODDESS_MODE = false
 local GODDESS_TARGET = nil
 local GODDESS_ORDER = nil
+local GODDESS_TARGET_OBJ = nil
+local GODDESS_ORDER_OBJS = nil
 local PENDING_INTERACT = nil
 local objname, getf, call
 local function nav_btn_visible(o)
@@ -48,6 +50,14 @@ local function request_skip()
         end
     end
     if n == 0 then n = press_visible_text("跳过") end
+    if n == 0 then
+        local cs = PF.Conn.FindFirst("BCS_ChobiComicSkipSubsystem")
+        if PF.Conn.IsValid(cs) then
+            local ok, r = pcall(function() return call(cs, "RequestSkip") end)
+            log("skip ChobiComicSkipSubsystem.RequestSkip -> " .. tostring(ok) .. " " .. tostring(r))
+            if ok then n = 1 end
+        else log("skip ChobiComicSkipSubsystem not found") end
+    end
     return n
 end
 local function install_bridge_hooks()
@@ -70,8 +80,8 @@ local function install_bridge_hooks()
                 log(string.format("  glass[%d] sel=%s empty=%s", i-1, tostring(sn), tostring(getf(g, "empty"))))
                 if bname and sn == bname then chosen = g; chosenName = i-1 end
             end
-            if GODDESS_MODE and GODDESS_TARGET and chosenName and chosenName ~= (GODDESS_TARGET - 1) then
-                local g = glasses[GODDESS_TARGET]
+            if GODDESS_MODE and GODDESS_TARGET_OBJ and chosenName and glass ~= GODDESS_TARGET_OBJ then
+                local g = GODDESS_TARGET_OBJ
                 if PF.Conn.IsValid(g) and PF.Conn.IsValid(chosen) and PF.Conn.IsValid(b) then
                     local okD, rD = pcall(function() chosen:Deselect() end)
                     local okS, rS = pcall(function() g:Select(b) end)
@@ -96,24 +106,26 @@ local function install_bridge_hooks()
             local sel = raw(selectorArg)
             local sn = objname(sel) or ""
             log("HOOK Glass.Select post sel=" .. sn .. " glass=" .. tostring(getf(g, "GlassLabel")))
-            if redirecting or not GODDESS_MODE or not GODDESS_TARGET then return end
+            if redirecting or not GODDESS_MODE then return end
+            if not GODDESS_ORDER_OBJS and not GODDESS_TARGET_OBJ then return end
             local isBart = false
             if sn:find("BP_BT", 1, true) or sn:find("Bartender", 1, true) then isBart = true end
             if not isBart then return end
             local bart = sel
             local glasses = PF.Game.GetGlasses()
             local target, targetIdx = nil, nil
-            if GODDESS_ORDER then
-                for _, oi in ipairs(GODDESS_ORDER) do
-                    local gg = glasses[oi]
+            if GODDESS_ORDER_OBJS then
+                for oi, gg in ipairs(GODDESS_ORDER_OBJS) do
                     if PF.Conn.IsValid(gg) and gg ~= g then
                         local s2 = getf(gg, "SelectedBy")
                         local empty2 = getf(gg, "empty")
                         if s2 == nil and empty2 ~= true then target = gg; targetIdx = oi - 1; break end
                     end
                 end
-            elseif GODDESS_TARGET then
-                target = glasses[GODDESS_TARGET]; targetIdx = GODDESS_TARGET - 1
+            elseif PF.Conn.IsValid(GODDESS_TARGET_OBJ) and GODDESS_TARGET_OBJ ~= g then
+                local s2 = getf(GODDESS_TARGET_OBJ, "SelectedBy")
+                local empty2 = getf(GODDESS_TARGET_OBJ, "empty")
+                if s2 == nil and empty2 ~= true then target = GODDESS_TARGET_OBJ; targetIdx = (GODDESS_TARGET or 1) - 1 end
             end
             if not PF.Conn.IsValid(target) or target == g then return end
             redirecting = true
@@ -558,14 +570,26 @@ local function process_commands()
             else log("glass not found") end
         elseif cmd == "godmode" then
             GODDESS_MODE = (a1 == "1" or a1 == "true")
+            if not GODDESS_MODE then GODDESS_TARGET = nil; GODDESS_TARGET_OBJ = nil; GODDESS_ORDER = nil; GODDESS_ORDER_OBJS = nil end
             log("godmode=" .. tostring(GODDESS_MODE))
         elseif cmd == "godtarget" then
             GODDESS_TARGET = (tonumber(a1) or 0) + 1
-            log("godtarget=" .. tostring(GODDESS_TARGET))
+            local gl = PF.Game.GetGlasses()
+            GODDESS_TARGET_OBJ = gl and gl[GODDESS_TARGET] or nil
+            log("godtarget=" .. tostring(GODDESS_TARGET) .. " found=" .. tostring(PF.Conn.IsValid(GODDESS_TARGET_OBJ)))
         elseif cmd == "godorder" then
             GODDESS_ORDER = {}
-            for n in string.gmatch(a1 or "", "%d+") do GODDESS_ORDER[#GODDESS_ORDER+1] = (tonumber(n) or 0) + 1 end
-            log("godorder=" .. tostring(a1))
+            GODDESS_ORDER_OBJS = {}
+            local gl = PF.Game.GetGlasses() or {}
+            local parts = {}
+            for n in string.gmatch(a1 or "", "%d+") do
+                local idx = (tonumber(n) or 0) + 1
+                GODDESS_ORDER[#GODDESS_ORDER+1] = idx
+                local gg = gl[idx]
+                if PF.Conn.IsValid(gg) then GODDESS_ORDER_OBJS[#GODDESS_ORDER_OBJS+1] = gg end
+                parts[#parts+1] = idx .. (PF.Conn.IsValid(gg) and "" or "(nil)")
+            end
+            log("godorder=" .. tostring(a1) .. " glasses=" .. tostring(#gl) .. " resolved=" .. table.concat(parts, ","))
         elseif cmd == "goddess_select" then
             local idx = tonumber(a1) or 0
             local glasses = PF.Game.GetGlasses()

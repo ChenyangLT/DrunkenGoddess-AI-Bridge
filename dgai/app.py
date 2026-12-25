@@ -858,6 +858,8 @@ class MainWindow(QMainWindow):
         return ds.is_deepseek_ai(self.cfg.get('ai') or {}) or (self.mode in ('goddess', 'ai_vs_ai') and ds.is_deepseek_ai(self.cfg.get('ai_goddess') or {}))
     def _tick_deepseek(self):
         try:
+            if getattr(self, '_bal_result', None) is not None:
+                self.ds_balance.setText('余额：' + str(self._bal_result)); self._bal_result = None
             d = self._ds_cfg(); rules = ds.normalize_rules(d.get('rules') or {})
             active = self._deepseek_active() or ds.is_deepseek_ai(self._deepseek_side_cfg())
             self._set_pill(self.ds_badge, 'DeepSeek 生效' if active else '仅 DeepSeek 模型生效', 'good' if active else '')
@@ -883,10 +885,12 @@ class MainWindow(QMainWindow):
         if not key: self.ds_balance.setText('余额：未配置 API Key'); return
         self.ds_balance.setText('余额：查询中…')
         def run():
-            r = ds.fetch_balance(key, ai.get('base_url') or 'https://api.deepseek.com')
+            try:
+                r = ds.fetch_balance(key, ai.get('base_url') or 'https://api.deepseek.com')
+                self._bal_result = ds.format_balance(r) if r.get('ok') else ('余额查询失败：' + str(r.get('error') or '未知错误'))
+            except Exception as e:
+                self._bal_result = '余额查询失败：' + str(e)
             d['_last_query'] = time.time()
-            txt = ds.format_balance(r) if r.get('ok') else ('余额查询失败：' + str(r.get('error') or '未知错误'))
-            QTimer.singleShot(0, lambda: self.ds_balance.setText('余额：' + txt))
         threading.Thread(target=run, daemon=True).start()
     def _on_tariff_confirm(self, data):
         box = QMessageBox(self); box.setWindowTitle('DeepSeek 高峰时段'); box.setIcon(QMessageBox.Question); box.setText('现在是 DeepSeek 高峰时段（价格较高）。'); box.setInformativeText('继续执行 AI，还是暂停等到闲时？'); b1 = box.addButton('继续', QMessageBox.AcceptRole); b2 = box.addButton('暂停到闲时', QMessageBox.RejectRole); box.exec()

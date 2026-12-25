@@ -177,8 +177,8 @@ class BridgeController:
 
     def resolve_tariff_choice(self, choice: str):
         self._tariff_decision = 'continue' if choice == 'continue' else 'pause'
-        if self._tariff_decision == 'pause':
-            self._tariff_confirm_sent = False
+        # 高峰期间只询问一次：选择“暂停”后保持静默，直到闲时由 _tariff_gate 自动恢复
+        self._tariff_confirm_sent = True
         self._log('[计费] 你选择了：' + ('继续执行' if choice == 'continue' else '暂停到闲时'), 'info')
 
     def _control(self) -> dict:
@@ -551,7 +551,7 @@ class BridgeController:
             self._last_skip = now
             try:
                 self.bridge.send('skip')
-                self._log('[自动跳过] 已请求跳过当前演出。', 'action')
+                self._log('[自动跳过] 已请求跳过当前演出。', 'debug')
             except Exception as e:
                 self._log('[自动跳过] 请求失败：' + str(e), 'debug')
 
