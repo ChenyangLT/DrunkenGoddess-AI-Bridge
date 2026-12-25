@@ -6,14 +6,69 @@
     "api_key": "",
     "temperature": 0.2,
     "planner_max_predict": 360,
-    "timeout_seconds": 240
+    "timeout_seconds": 240,
+    "context_limit": 0
+  },
+  "ai_goddess": {
+    "provider": "ollama",
+    "base_url": "",
+    "model": "",
+    "api_key": "",
+    "temperature": 0.25,
+    "planner_max_predict": 160,
+    "timeout_seconds": 240,
+    "context_limit": 0,
+    "use_player": true
+  },
+  "fairness": {
+    "peek_player": false,
+    "peek_goddess": false,
+    "show_player": false
+  },
+  "control": {
+    "auto_skip": false,
+    "full_show": false,
+    "takeover_scope": "battle_only_anim"
+  },
+  "deepseek": {
+    "auto_balance": true,
+    "policy": "display",
+    "show_balance": false,
+    "rules": {}
+  },
+  "memory": {
+    "enabled": true,
+    "max_chars": 1600,
+    "auto_compress": true
+  },
+  "logs": {
+    "level": "concise"
+  },
+  "overlays": {
+    "player": {
+      "enabled": true,
+      "x": null,
+      "y": null,
+      "clickable": false,
+      "pos": "left_bottom",
+      "opacity": 0.92,
+      "collapsed": false
+    },
+    "goddess": {
+      "enabled": false,
+      "x": null,
+      "y": null,
+      "clickable": false,
+      "pos": "right_bottom",
+      "opacity": 0.92,
+      "collapsed": false
+    }
   },
   "panel": {
     "placement": "independent",
     "side": "right",
     "topmost": true,
-    "independent_width": 1040,
-    "organize_game_window": true
+    "independent_width": 1040
   },
   "game": {
     "window_titles": [
@@ -23,7 +78,12 @@
     "install_dir": ""
   },
   "ui": {
-    "default_mode": "human"
+    "default_mode": "human",
+    "theme": "light",
+    "width": 1180,
+    "height": 760,
+    "gif_enabled": true,
+    "guide_seen": false
   },
   "ollama_launcher": ""
 }

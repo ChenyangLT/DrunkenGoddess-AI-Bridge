@@ -1,231 +1,203 @@
-# 酒诡 AI 桥（DGAI Bridge）v2.2
+# 酒诡 AI 桥（DGAI Bridge）v3.0
 
-> 给《酒鬼女神的酒诡》做的本地 AI 对弈 / 参谋工具。
-> 通过 **UE4SS Lua mod 在游戏进程内直读盘面、直调游戏逻辑**；外部 Python/PySide6 界面负责模型决策与展示。
-> 正式运行**不模拟前台鼠标/键盘**。
-
+> 给《酒鬼女神的酒诡》做的本地 AI 对弈 / 参谋工具。通过 **UE4SS Lua mod 在游戏进程内直接读写、直接调用游戏函数**，外部 Python/PySide6 界面负责双 AI 决策、悬浮窗与展示。默认**不模拟前台鼠标/键盘**。
+>
 > 仓库：<https://github.com/ChenyangLT/DrunkenGoddess-AI-Bridge> · 许可证：MIT
 
-![酒诡 AI 桥界面预览](docs/ui_preview.png)
+![酒诡 AI 桥 v3.0 界面预览](docs/ui_preview_v3.png)
 
-严格说它不是纯 MCP Server，而是“**游戏状态桥 + AI 决策器 + 控制台界面**”；同时附带可选的 **MCP stdio 工具服务**（`python -m dgai.mcp_server`）。
+严格说它不是纯 MCP Server，而是“**游戏状态桥 + 双 AI 决策器 + 控制台/悬浮窗 + 可选 MCP stdio 工具服务**”。
 
 ---
 
-## 1. 功能
+## 1. v3.0 更新一览
 
-- **内部读盘**：轮次/回合、金币、双方醉度与上限、草稿三瓶、酒杯（已揭示/未揭示）、手牌（名称/等级/门槛/目标数）、规则页、醉倒状态等。
-- **内部动作**：草稿「更改 / 就是它了」、按任意手牌下标出牌、选 0/1/2 个酒杯目标、结束出牌「对决」、选杯饮酒、规则页「接受」。
-- **12 张酒诡卡**：查验、双杯双饮、冷静、恶魔的祝福、错乱之钟、碎杯破局、兴奋剂、天堂地狱、呕吐之吻、重置一饮均可按牌面规则自动执行；恶魔之肝、烂醉为被动牌，不会被主动打出。立即牌会最后出、并按需连续选择多个酒杯。
-- **多张手牌指定**：`play_card|i` 按当前手牌顺序精准打第 i 张。
-- **人机参谋（人类操作）**：你在游戏里操作对抗内置梵；AI 读取盘面，只在窗口给出建议和理由；可按 **F9** 让桥代你执行当前这一步。
-- **AI 自动对弈**：本地/远程模型代打玩家方 vs 内置梵；自动读盘、出牌、选杯、接受规则、识别输赢后停止。
-- **通用模型**：本地 Ollama（默认 Qwen3.5 9B，`http://127.0.0.1:19100`）或任意 OpenAI 兼容 API（DeepSeek / OpenAI / 通义 / 硅基流动等）。
-- **单窗口网易云风格界面**：左侧导航，右侧状态卡 + 上下两个文本区（AI 输出 / 运行日志）。日志可导出。v2.2 重做了字号层级（默认 11pt 字体、正文 13–14px，窗口 660×900），阅读更清晰。
-- **模式二选一即时生效**：侧栏“人机参谋 / AI 自动对弈”是互斥按钮组；点击即保存到配置并切换控制器，运行中切换会按新模式重启控制器。
-- **窗口位置**：独立窗口（优先副屏）/ 跟随游戏右侧 / 左侧；可设置置顶。v2.2 起勾选/取消“窗口置顶”只改 Windows 顶层窗口样式，**不会重启或重建窗口**。
-- **隐藏信息隔离**：发给 AI 的未揭示酒杯一律是 `?`；只提供已揭示杯和本回合三瓶酒度的多重集合。
-- **MCP 工具**：`get_game_state` / `ai_decide` / `execute_action` / `get_rulebook`。
+- **横版 PCL 风格界面**：约 1180×760，蓝白扁平、左侧导航 + 顶部模式条 + 卡片式内容；亮/暗双主题；弹窗、卡片、主题切换与页面转场动画；侧栏底部放装饰小图（assets/decor.png）。
+- **四个对弈模式**（可随时切换）：
 
-### 两种对弈模式
-游戏本身只接受**玩家方**输入，梵是内置 AI。所以：
+| 模式 | 你 | 玩家侧 AI | 女神（内置梵） |
+|---|---|---|---|
+| 人机参谋 | 自己操作 | 只给建议，F9 可代执行 | 内置 AI |
+| 玩家 AI 代打 | 观战 | 自动接管玩家侧 | 内置 AI |
+| 本地女神 AI 接管 | 自己操作 | 不使用 | 本地 AI 尝试接管（实验） |
+| 本地 AI 对 AI | 观战 | 自动接管 | 本地 AI 尝试接管（实验） |
 
-- **人机参谋** = 人类 vs 内置梵，AI 给你出主意，F9 可代执行。
-- **AI 自动对弈** = AI 代打玩家方 vs 内置梵。
-- 本工具**不能**让本地 AI 去操控内置梵和人类对打；那需要改对手控制逻辑。
+- **双 AI 独立配置**：玩家侧、女神侧各自可配本地 Ollama 或 OpenAI 兼容 API（DeepSeek / OpenAI / 通义 / 硅基流动等），带“获取列表”按钮；女神侧可勾选“沿用玩家侧模型配置”，只填一个模型也能用。界面不暴露温度参数。
+- **短指令 DSL（优先）**：模型只需回一行短指令，例如 `select_cup_1`、`lock_bottle`、`play_card_2_target_1`、`end_cards`、`discard_card_1`、`rank_cups_2_1_3`；解析失败自动回退旧 JSON / 本地安全策略。旧 JSON 动作完全兼容。
+- **完整战斗自动执行**：草稿重随/锁定、全部 12 张酒诡卡（10 张主动牌 + 2 张被动牌不主动出）、多酒杯目标、手牌超上限弃牌、结束出牌、选杯/喝杯、规则页接受/改规则、胜负检测。多张手牌按当前顺序精准指定。
+- **自动跳过（可选）**：`跳过战斗动画`、接管范围（仅战斗动画 / 战斗全自动 / 连剧情选项也交给 AI）、`完整演出` 开关；跳过通过游戏内部 Skip 按钮/内部按钮触发，不注入模拟按键。剧情对话默认留给玩家推进。
+- **W/E 探索工具**：mod 提供 `walk_interact`：用 `K2_SetActorLocation` 把玩家移到目标交互物旁，再调用 `SetCanInteract(true)` + `Interacted()`；也可用 `interact|序号` 直接触发交互（E 的内部调用已实测能进对话；远距离移近尚未全流程实测）。
+- **酒杯度数透视**：默认玩家与 AI 均看不到未揭示杯的真实度数；设置里可分别打开“控制台显示真实度数（给你看）”“玩家侧 AI 透视”“女神侧 AI 透视（非公平）”，透视开启时对应 AI 卡片与悬浮窗标记“非公平”。
+- **两个悬浮窗**：玩家侧左下、女神侧右下（可改位置/拖动吸附/记忆），半透明置顶；显示模型与角色、上下文条、当前思考/推荐、最近事件/日志、双方醉度与杯度数；可设鼠标穿透（推荐）或关闭以滚动/复制；可折叠。
+- **模型上下文条**：两侧独立显示上下文上限、输入/输出 token、已用比例、缓存命中/估算；优先用 API 返回的真实 usage，不返回的字段标“估算”；可手动设置上限。
+- **DeepSeek 计费**：自动识别 DeepSeek 模型，显示余额查询、峰/闲时标签、切换倒计时、折扣与可编辑的峰时规则/节假日；支持“只展示 / 高峰自动暂停、闲时自动继续 / 高峰前询问”三种策略。API Key 只保存在本机 config.json（明文，请勿分享）。
+- **长期记忆**：跨对局、跨会话记忆（`%LOCALAPPDATA%\DGAI\memory.json`）；侧栏“记忆”页可查看/编辑/固定/清除/补摘要，自动压缩；每局结束记录结果与摘要，下一局注入提示。
+- **日志分级**：精简 / 标准 / 调试三档，支持清空与导出；精简默认只显示阶段变化、AI 决策 + 理由、内部动作、错误，原始请求只有调试档显示。
+- **首次向导 + 教程页 + 工具提示 + 本 README**。
+- **MCP stdio**：工具 `get_game_state` / `ai_decide` / `execute_action` / `get_rulebook`，支持 side=player/goddess、peek 与短指令动作。
+- **UE4SS mod**：仍是 `DGAIBridge`；文件 IPC 在 `%LOCALAPPDATA%\DGAI\`（state.json / commands.txt / lua.log）；安装包会同步 mod、写 mods.txt（无 BOM）并开启 UE4SS 热重载。
 
 ---
 
 ## 2. 安装与启动
 
-### 安装包
-桌面上的 **`酒诡AI桥-安装程序.exe`**（源码仓库构建于 `dist\DGAIInstaller.exe`）：
+### 安装包（推荐）
+1. 运行桌面上的 `酒诡AI桥-安装程序.exe`（v3.0）。默认安装到 `%LOCALAPPDATA%\Programs\DGAIBridge`，会保留你已有的 `config.json`。
+2. 安装程序会把 `mods/DGAIBridge` 复制到游戏的 UE4SS Mods 目录，并自动写入 `mods.txt`、开启热重载。
+3. 需要：Windows 10/11 x64、已安装 UE4SS 的《酒鬼女神的酒诡》（Steam app 4150720；当前适配 1.0.2）。如果游戏目录里找不到 `ue4ss`，安装程序会提示；请先在游戏 `Binaries/Win64` 安装 UE4SS。
+4. 安装完成后可勾选“启动”，或双击桌面“酒诡 AI 桥”快捷方式。
 
-1. 双击安装程序，按提示选择安装目录（默认 `%LOCALAPPDATA%\Programs\DGAIBridge`）。
-2. 安装程序会把游戏 mod 同步到游戏目录的 `Binaries\Win64\ue4ss\Mods\DGAIBridge`，并自动勾选 UE4SS 热重载设置。
-3. 安装完成可勾选“启动酒诡 AI 桥”，桌面/开始菜单会出现快捷方式。
+游戏更新后如果 mod 失效，以管理员/普通权限重新运行安装程序即可重新同步。
 
-> 前置条件：游戏目录里已经装有 **UE4SS**（本机已装 UE4SS v4.0.0 系列，位于 `Binaries\Win64\ue4ss`）。安装包只负责安装/更新我们的 Lua mod，不分发 UE4SS 本体。
-> 第一次修改 UE4SS 热重载设置后，需要重启一次游戏才会生效；以后更新 mod 会在 2–4 秒内自动热重载。
+### 源码运行
+要求：Python 3.12+（开发用 3.14）、`pip install -r requirements.txt`（PySide6、pywin32 等）。
 
-### 从源码运行
 ```bat
-pip install -r requirements.txt
-python -m dgai.installer       :: 同步 mod 并开启热重载（首次后重启一次游戏）
-python -m dgai.app            :: 打开界面
-python -m dgai.app --mode auto --start   :: 直接以 AI 自动对弈启动
+python -m dgai.app                            # 界面（首次弹向导）
+python -m dgai.app --mode auto --start        # AI 代打玩家侧，直接启动
+python -m dgai.app --mode goddess --start     # 本地女神 AI 接管（实验）
+python -m dgai.app --mode ai_vs_ai --start    # 本地 AI vs 本地 AI（实验）
+python -m dgai.app --no-wizard                # 跳过首次向导
+python -m dgai.installer                      # 只同步 mod 到游戏
+python -m dgai.mcp_server                     # MCP stdio 服务
 ```
 
-### 使用步骤
-1. 启动游戏，进入一场对局（草稿 / 出牌 / 选杯 / 规则页之一）。对话、菜单、探索、过场请玩家自己操作，AI 不代点。
-2. 打开酒诡 AI 桥，在左侧选“人机参谋”或“AI 自动对弈”。
-3. 按 **F8** 或点“开始”。
+### 快捷键
+- **F8** 启动 / 暂停 AI 桥
+- **F10** 立即分析当前盘面（人机参谋 / 任意模式下强制再次读盘规划）
+- **F9** 执行当前建议（人机参谋手动确认；AI 自动模式不需要）
 
-| 操作 | 说明 |
+---
+
+## 3. 使用教程（约三分钟）
+
+1. **打开游戏并进入一场对局**（草稿/出牌/选杯界面），让游戏窗口保持可见。剧情对话、探索分支由你自己推进；AI 只在进入对局后开始工作。
+2. **启动酒诡 AI 桥**（桌面快捷方式，或 `DGAIBridge.exe` / `pythonw -m dgai.app`）。顶部显示“游戏桥已连接 · 模型就绪”。
+3. **配置模型**：进入“模型与计费”：
+   - 玩家侧选接口类型（Ollama / OpenAI 兼容 API / DeepSeek），填地址、模型、API Key，可点“获取列表”。
+   - 女神侧留空或勾选“沿用玩家侧模型配置”即可只用一个模型；想两个 AI 用不同模型就取消勾选并单独填写。
+   - 点“保存模型设置并应用”，再点左侧“对弈”页的“启动 AI 桥 (F8)”。
+4. **选模式**：顶部模式条点击即可切换（运行中会重启控制器）：
+   - 想自己打、让 AI 当参谋：`人机参谋`，AI 会给出建议和理由；按 **F9** 可让它代你执行当前一步。
+   - 想让 AI 代打玩家方对抗内置梵：`玩家 AI 代打`。
+   - 想让本地 AI 当对手（实验）：`本地女神 AI 接管`（你操作玩家方）或 `本地 AI 对 AI`（两侧都交给本地 AI）。
+5. **悬浮窗**：进入“悬浮窗与公平”打开玩家侧/女神侧悬浮窗，设置位置（左下/右下/左上/右上/自定义）与透明度。默认鼠标穿透；如需滚动/复制文字，把对应侧改为“可点击”。
+6. **长期记忆**：进入“记忆”页查看每局摘要与事实，可固定/新增/删除/清空；每局结束自动写入一条战绩。不需要手动维护。
+7. **日志**：默认“精简”。排查问题切到“调试”并导出；日志只保存在内存，按需导出 txt/md。
+
+首次启动会出现三步向导（模式 → 模型 → 开始）；之后可在“教程与帮助”重新打开。
+
+---
+
+## 4. 短指令 DSL 速查
+
+模型只需输出一行短指令即可（可加 `|理由` 或下一行理由）。内部手牌/杯下标为 0 起，**DSL 的编号是 1 起**：
+
+| 短指令 | 含义 |
 |---|---|
-| F8 / 开始·暂停 | 启动或暂停 AI 桥 |
-| F10 / 立即分析 | 对当前盘面重新让模型分析一次 |
-| F9 / 执行建议 | 人机参谋模式下执行当前建议（执行前会重新校验盘面） |
-| 重载游戏桥 | 把内置 Lua mod 重新同步到游戏并等待热重载 |
-| 模型设置 | 切换 Ollama / OpenAI 兼容 API，保存到安装目录的 `config.json` |
-| 启动本地模型 | 仅 Ollama 模式可用，运行 config 中的 `ollama_launcher` |
+| `lock_bottle` / `reroll_bottle` | 草稿“就是它了”/“更改” |
+| `select_cup_1` `select_cup_2` `select_cup_3` | 选第 1/2/3 只杯（玩家侧选杯/喝杯） |
+| `play_card_2_target_1` | 打出当前第 2 张手牌，目标为第 1 只杯 |
+| `play_card_2_target_1_target_3` | 多目标牌（如双杯双饮、错乱之钟） |
+| `play_card_1` | 无目标牌（冷静/兴奋剂/重置一饮/呕吐之吻等） |
+| `end_cards` | 结束出牌，点“对决” |
+| `discard_card_2` | 手牌超上限时弃掉当前第 2 张 |
+| `accept_rule` / `reroll_rule` | 规则页接受 / 更改规则 |
+| `rank_cups_2_1_3` | 女神侧：希望喝到的杯优先顺序（1 起） |
+| `skip_animation` | 请求跳过当前动画/演出 |
+| `advance_dialogue` / `continue_explore` / `choose_option_2` | 推进对话 / 继续探索 / 选第 2 个选项 |
+| `wait` | 本阶段先不动 |
+
+解析失败会回退旧 JSON，例如 `{"action":"choose_glass","cup":0,"targets":[1]}`；仍失败则由本地安全策略兜底。**被动牌（恶魔之肝、烂醉）不会被主动打出**。
 
 ---
 
-## 3. 全部 12 张酒诡卡（自动执行说明）
+## 5. 信息与公平性
 
-| 牌 | 门槛 | 目标杯数 | 立即？ | 自动执行行为 |
-|---|---:|---:|---|---|
-| 查验 | 1 | 1 | 否 | 点牌 → 选一个**未揭示**杯 → 翻牌揭示 |
-| 双杯双饮 | 2 | 2 | 是 | 点牌后连续选两杯；玩家喝这两杯，剩下一杯给梵；必须是最后一张 |
-| 冷静 | 2 | 0 | 否 | 直接打出，降低当前醉度并扣上限 |
-| 恶魔的祝福 | 10 | 1 | 否 | 点牌 → 选一杯（不能选水）→ 该杯度数乘倍 |
-| 错乱之钟 | 10 | 2 | 是 | 点牌后连续选两杯让梵喝；必须是最后一张 |
-| 碎杯破局 | 2 | 1 | 是 | 点牌 → 选一杯砸碎；本回合玩家不再喝；必须是最后一张 |
-| 兴奋剂 | 1 | 0 | 否 | 直接打出，按本局已饮品数生成恶魔之肝 |
-| 天堂地狱 | 2 | 1 | 否 | 点牌 → 选一杯抛硬币（水或 9 度生命之水） |
-| 呕吐之吻 | 0 | 0 | 是 | 直接打出，将本回合新增醉度转给梵并进入选杯；必须是最后一张 |
-| 重置一饮 | 2 | 0 | 否 | 直接打出，把手牌替换成随机其他酒诡卡 |
-| 恶魔之肝 | — | — | 被动 | 留在手牌自动生效（2 回合），不会主动打出 |
-| 烂醉 | — | — | 被动（负面） | 留在手牌自动生效（2 回合），不会主动打出 |
-
-- 手牌门槛检查：当前醉度 < 门槛的牌不会被自动打出（模型操作时会被校验拒绝/引导）。
-- 立即牌（双杯双饮 / 错乱之钟 / 碎杯破局 / 呕吐之吻）会排在其他牌之后；一旦打出，本回合进入选杯阶段。
-- 自动执行会等动画与效果完全结算后再读盘，不把过渡画面当决策点；动作发出后若盘面已变化，过期动作会自动丢弃。
-- 安全护栏：已知本杯会令你达到/超过上限时会拒绝；双杯双饮已知总度数会爆时拒绝；查验只能选未揭示杯。
-- **验证情况**：本机真实对局中已跑通 查验（指定目标翻牌）、双杯双饮（连续选 2 杯）、冷静（无需目标）、恶魔的祝福（选杯加倍）；其余牌的目标数与合法性校验已由 `scripts/selftest_cards.py` 全量自测通过，执行走同一套“点牌 → 按 targets 连续选杯 → 等待结算”的通用回环，但未在每次实机抽到中逐一复现。
+- 默认 AI 只能看到玩家可见的信息：未揭示的杯值输出为 `?`，仅提供本回合三瓶酒度的多重集合供概率推断。
+- `公平性` 页的三个选项都默认关闭：
+  - 控制台显示真实酒杯度数（只影响你的界面显示，不影响 AI）；
+  - 允许玩家侧 AI 透视（非公平，会标记）；
+  - 允许女神侧 AI 透视（非公平，会标记）。
+- 透视开启后，AI 卡片、悬浮窗会标记“非公平”。请只在单人测试/娱乐时使用；对局有排名或分享时建议关闭。
 
 ---
 
-## 4. 模型配置
+## 6. DeepSeek 余额与峰谷
 
-点“模型设置”或直接改程序目录的 `config.json`：
-
-```json
-{
-  "ai": {
-    "provider": "ollama",
-    "base_url": "http://127.0.0.1:19100",
-    "model": "qwen3.5:9b",
-    "api_key": "",
-    "temperature": 0.2,
-    "planner_max_predict": 360,
-    "timeout_seconds": 240
-  }
-}
-```
-
-- **本地 Ollama**：`provider="ollama"`，`base_url` 填 Ollama 根地址（无需 `/v1`）。
-- **OpenAI 兼容 API**：`provider="openai"`，填 `base_url`、`model`、`api_key`；程序自动补 `/v1`。
-- API Key 以明文保存在本机 `config.json`，请不要分享该文件；使用远程 API 意味着盘面会发给该服务商。
-- 决策只需要文本模型，不需要视觉模型。
+- 模型页底部“DeepSeek 余额与峰谷时段”：选择 DeepSeek 模型并填 API Key 后，可点“查询余额”；默认只展示。
+- 峰时规则（北京时间工作日 09:00–12:00、14:00–18:00 高峰，其余时段与周末/法定节假日闲时五折）是可编辑的默认表；节假日列表请在“节假日”输入框手动维护（界面已更新规则表入口）。
+- 策略：
+  - `只展示`：仅显示状态/倒计时/余额，不打断；
+  - `高峰自动暂停、闲时自动继续`：高峰时控制器暂停推进，闲时恢复；
+  - `高峰前询问`：进入高峰前弹窗让你选择继续或等到闲时。
+- 余额查询需要 Key，Key 仅保存在本机 config.json（明文）。请不要把 config.json 分享到网上。
 
 ---
 
-## 5. 可选 MCP 服务
+## 7. MCP stdio 服务
 
-```bash
+```bat
 python -m dgai.mcp_server
 ```
 
-UTF-8 行分隔 JSON-RPC（stdio）。工具：
+工具：
+- `get_game_state(side="player"|"goddess", peek=false, cups_known=[...])`
+- `ai_decide(side=..., peek=false)` — 调用当前配置的模型，返回建议动作，不执行
+- `execute_action(action={...}, side=...)` — 校验后通过 UE4SS 内部执行；action 可以是 DSL 等价 JSON
+- `get_rulebook()` — 内置 12 张酒诡卡与梵诡规则库
 
-| 工具 | 说明 |
-|---|---|
-| `get_game_state` | 当前可见盘面（未揭示杯为 `?`），可传 `cups_known`（本回合三瓶酒度多重集合） |
-| `ai_decide` | 用配置的模型生成下一步建议（不执行） |
-| `execute_action` | 执行经护栏校验的动作：`lock` / `reroll` / `play_card`（`card_index` + `targets`）/ `end_cards` / `choose_glass` / `accept_rule` |
-| `get_rulebook` | 返回内置卡牌与梵诡规则知识库 |
-
-MCP 客户端配置示例：
-```json
-{
-  "mcpServers": {
-    "dgai": { "command": "python", "args": ["-m", "dgai.mcp_server"] }
-  }
-}
-```
-MCP 与界面共用同一套文件 IPC；不要同时让 GUI 自动对弈和外部客户端驱动同一局。
+在 DSH/MCP 客户端里把命令配置为 `python`，参数 `-m dgai.mcp_server`，工作目录指向本软件安装目录/仓库即可。
 
 ---
 
-## 6. 已验证范围与已知限制
+## 8. 已知限制（请先看）
 
-1. **对话 / 菜单 / 探索 / 过场由玩家操作**：AI 只在对局画面（草稿、出牌、选杯、规则页）动作；`phase=unknown` 会等待，不会点击或跳过。
-2. **规则页**：AI 会接受规则，不会花币更改；规则页的文本/名称未从内部可靠读取，特殊梵诡下的策略只能靠兜底。
-3. **模型可能犯错**：偶尔会输出不对应当前阶段的动作，护栏会拒绝并用本地兜底（锁瓶、选已知安全杯、不出牌结束对决等）；日志里保留记录。
-4. **未揭示信息隔离**：AI 看不到未揭示杯的真实度数；草稿三瓶只给多重集合。
-5. **达上限即输**：安全条件是 `当前醉度 + 本杯度数 < 上限`。
-6. **对局结果真实**：AI 可能输；输/醉倒会正确识别并停止。
-7. **人机/AI 对弈边界**：只支持游戏原始的单人对局，不能本地 AI 操控梵。
-8. **必须已装 UE4SS**：安装包只带我们的 mod；首次开启热重载后需重启游戏一次。
-9. **存档风险**：测试/自动对弈会真实推进并改写游戏存档，请先备份；开发测试中 99 模式第 74 轮进度已被打输并回到故事模式。
+- **女神侧接管是实验功能**：我们通过 hook `BCS_Glass.Select` 来重定向内置女神的选杯，但这依赖游戏内部实现；部分场景/版本下内置算法仍可能补选第二杯，或 hook 不生效。重要对局请使用`人机参谋 / 玩家 AI 代打`，不要拿排名/珍贵存档冒险。
+- **W/E 探索**：E 的内部 `Interacted()` 已实测可进入对话；远距离时用 `K2_SetActorLocation` 移近的 `walk_interact` 尚未在全部探索场景验证。默认模式下剧情对话/探索仍建议由玩家手动操作。
+- **自动跳过**：只对游戏提供 Skip 按钮/可跳过动画的环节有效；无跳过按钮的剧情对话仍由玩家点击。`完整演出` 打开后不做任何跳过。
+- **12 张卡**：10 张主动牌都按牌面规则走同一通用执行回环；已在实机验证查验、双杯双饮、冷静、恶魔的祝福，其余卡牌通过内置规则校验与离线自测覆盖（不同卡面动画/多目标选择可能因版本不同需要微调）。
+- **DeepSeek 峰谷规则**来自公开规则整理，可能调整；余额接口需要有效 API Key，失败时界面会显示原因。
+- **安全**：API Key 以明文保存在 config.json，请勿分享该文件；悬浮窗如设为“可点击”会挡住鼠标，调好后建议改回“鼠标穿透”。
+- 游戏更新后内部类名/接口可能变化；安装包可重复运行以同步 mod，若游戏版本不兼容需要在仓库提 issue。
 
 ---
 
-## 7. 内部实现速查（维护）
-
-IPC 目录：`%LOCALAPPDATA%\DGAI\`
-- `state.json`：Lua mod 每 250ms 写的状态。
-- `commands.txt`：Python 以 **UTF-8 无 BOM** 写入命令，Lua 消费后清空。**不要用 PowerShell `Set-Content -Encoding UTF8`**（会带 BOM）。
-- `lua.log`：mod 日志。
-
-| 动作 | 内部调用 |
-|---|---|
-| 草稿更改 / 重随 | 可见 `BCS_HandChoiceWidget.NavButtonLeft.OnPressed:Broadcast()`（`handbtn|left|onpressed`） |
-| 锁瓶 / 规则接受 | 可见 `BCS_HandChoiceWidget.NavButtonRight.OnPressed:Broadcast()`（`handbtn|right|onpressed`） |
-| 指定手牌 | 当前 HandCardsWidget 下 `Card_<n><i>` 的 `OnSelected:Broadcast(card)`（`play_card|i`，i 从 0 开始） |
-| 卡牌目标 / 饮用 | `glass:Select(player)`（`select_glass|i`，i 为 GetGlasses 原数组下标） |
-| 结束出牌「对决」 | `WB_ChoiseHandItem_Right.OnPressedRight:Broadcast()`（`end_cards|r`） |
-
-阶段判定：`rule_screen` 与 `bottle_draft` 取**可见** HandChoice 文本（可能有旧隐藏实例残留）；`card_play` 用 HandCardsWidget 可见性；其余三杯为 `glasses`。
-卡牌多目标：按 `hand` 中第 i 张下标发 `play_card|i`，再按 `targets` 顺序发 `select_glass|i`；多目标牌在每杯后等待标记生效。
-
----
-
-## 8. 目录结构
+## 9. 项目结构
 
 ```
-酒鬼女神的酒诡 MCP/
-├─ config.json
-├─ run_app.py / installer_gui.py         # 打包入口
-├─ mods/DGAIBridge/Scripts/main.lua      # UE4SS Lua mod 源文件
-├─ dgai/
-│  ├─ app.py          # 单窗口 PySide6 界面
-│  ├─ bridge.py       # 文件 IPC / 配置
-│  ├─ planner2.py     # 可见盘面、卡牌规则提示、动作校验/兜底
-│  ├─ controller.py   # 后台控制器：读盘→决策→内部动作
-│  ├─ cards.py        # 12 张酒诡卡与梵诡知识库
-│  ├─ vision.py       # Ollama / OpenAI 兼容模型客户端
-│  ├─ installer.py    # 同步 mod、热重载设置、启动游戏
-│  └─ mcp_server.py   # MCP stdio 服务
-├─ scripts/selftest_cards.py             # 卡牌校验回归
-├─ docs/                                 # 图标/界面截图
-├─ legacy_click_version/                 # 早期读屏/模拟点击原型（不参与正式运行）
-└─ dist/                                 # 打包产物
+dgai/                  Python 控制台
+  app.py               v3 横版 PCL 风格单窗口 UI（6 页）
+  controller.py        读盘/AI 决策/动作执行/记忆/计费门禁/自动跳过
+  planner2.py          双 AI 规划器：短指令优先 + JSON 兜底 + 本地安全策略
+  dsl.py               短指令解析与格式化
+  vision.py            Ollama / OpenAI 兼容 / DeepSeek 客户端（usage/list/health）
+  memory.py            跨会话长期记忆与自动压缩
+  deepseek.py          余额与峰谷计算
+  overlays.py          两个悬浮窗 + 定位/拖拽/穿透
+  ui_theme.py / ui_widgets.py  主题 QSS 与组件/模型设置/向导
+  bridge.py            文件 IPC、配置
+  installer.py         同步 mod / 启动游戏
+  mcp_server.py        MCP stdio 服务
+mods/DGAIBridge/Scripts/main.lua   UE4SS Lua mod（内部读盘与动作）
+assets/decor.png       侧栏装饰图
+docs/                  截图、图标
+scripts/               自测脚本
 ```
 
----
+IPC 数据目录：`%LOCALAPPDATA%\DGAI\`（state.json / commands.txt / memory.json / lua.log）。
 
-## 9. 常见问题
+## 10. 开发与自测
 
-- **桥未连接 / 状态过期**：进入对局画面；点“重载游戏桥”；确认游戏目录 `ue4ss\Mods\DGAIBridge\Scripts\main.lua` 存在且 `mods.txt` 首行 `DGAIBridge : 1`（无 BOM）；首次开启热重载需重启游戏。
-- **模型未就绪**：检查 Ollama/API 地址、模型名、Key；点“启动本地模型”。
-- **AI 输出“模型输出不符合当前阶段要求，已改用本地安全策略”**：模型偏题，护栏已接管；属正常兜底。
-- **卡在未知画面**：玩家手动推进到草稿/出牌/选杯/规则页后按 F10。
-- **想退出**：按 F8 暂停，直接关闭窗口即可；游戏可继续手动操作。
+```bat
+python scripts\selftest_cards.py      # 12 张卡规则/目标数/非法动作校验
+python scripts\test_dsl.py            # DSL 解析
+python scripts\test_deepseek.py       # 峰谷/余额逻辑
+python scripts\ui_v3_test.py          # 6 页/4 模式/双主题/悬浮窗冒烟
+python scripts\ui_v3_demo.py          # 合成盘面 UI 渲染演示
+python scripts\test_mcp.py            # MCP 握手、工具列表、读取状态
+```
 
-## 10. 致谢
-- Lua 反射使用游戏目录中已安装的 PukeyFramework（PukeyModKit / ckccbaize）；SDK/偏移参考 `reference/PukeyModKit`、`reference/winegod-trainer`。
-- 卡牌/规则文本整理自游戏内说明与社区 Wiki。
-- 仅用于单人游戏离线辅助与 AI 实验；请遵守游戏许可并自行备份存档。
+## 11. 许可
 
----
-
-## 11. 开源与开发
-
-- 仓库：<https://github.com/ChenyangLT/DrunkenGoddess-AI-Bridge>
-- 许可证：MIT（见 `LICENSE`）
-- 运行要求：Windows 10/11、Python 3.10+（开发环境为 Python 3.14）、`pip install -r requirements.txt`；仅在安装了 UE4SS 的游戏目录上工作。
-- 本地配置不入库：可把 `config.example.json` 复制为程序目录的 `config.json`（源码运行放在仓库根目录；安装版放在 exe 同目录），API Key 只保存在本机。
-- UI 回归：`python scripts/ui_selftest.py`（模式互斥、运行时切换、置顶不重建窗口）与 `python scripts/selftest_cards.py`（12 张牌规则校验）。
+MIT License · 作者 ChenyangLT · 仓库 <https://github.com/ChenyangLT/DrunkenGoddess-AI-Bridge>

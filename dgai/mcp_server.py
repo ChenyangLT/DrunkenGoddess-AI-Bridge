@@ -9,29 +9,47 @@ from .bridge import load_config, GameBridge
 from .planner2 import Planner, visible_prompt_state, validate_action, fallback_action
 from . import cards as card_db
 
-SERVER_INFO = {'name': 'dgai-bridge', 'version': '2.0.0'}
+SERVER_INFO = {'name': 'dgai-bridge', 'version': '3.0.0'}
 
 TOOLS = [
     {
         'name': 'get_game_state',
-        'description': '读取《酒鬼女神的酒诡》当前内部盘面（只返回玩家可见信息：未揭示的酒杯值显示为 "?"）。返回 phase、回合、醉度、酒杯、手牌、草稿等。',
-        'inputSchema': {'type': 'object', 'properties': {
-            'cups_known': {'type': 'array', 'items': {'type': 'integer'}, 'description': '可选：本回合草稿三瓶的酒度多重集合（打乱前），帮助推断未知杯。'}},
-            'additionalProperties': False},
+        'description': '读取《酒鬼女神的酒诡》当前内部盘面（默认只返回玩家可见信息：未揭示的酒杯值显示为 "?"）。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'cups_known': {'type': 'array', 'items': {'type': 'integer'}, 'description': '可选：本回合草稿三瓶的酒度多重集合。'},
+                'side': {'type': 'string', 'enum': ['player', 'goddess'], 'description': '可选：按玩家侧或女神侧视角准备状态，默认 player。'},
+                'peek': {'type': 'boolean', 'description': '可选：非公平透视（显示未揭示杯真实度数），默认 false。'},
+            },
+            'additionalProperties': False,
+        },
     },
     {
         'name': 'ai_decide',
-        'description': '用当前配置的模型（本地 Ollama 或 OpenAI 兼容 API）分析盘面，返回下一步建议动作 JSON（不会执行）。',
-        'inputSchema': {'type': 'object', 'properties': {
-            'cups_known': {'type': 'array', 'items': {'type': 'integer'}, 'description': '可选：本回合草稿三瓶的酒度多重集合。'}},
-            'additionalProperties': False},
+        'description': '用当前配置的模型（本地 Ollama 或 OpenAI 兼容 API）分析盘面，返回下一步建议动作（不会执行）。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'cups_known': {'type': 'array', 'items': {'type': 'integer'}, 'description': '可选：本回合草稿三瓶的酒度多重集合。'},
+                'side': {'type': 'string', 'enum': ['player', 'goddess'], 'description': '可选：由玩家侧还是女神侧 AI 决策，默认 player。'},
+                'peek': {'type': 'boolean', 'description': '可选：非公平透视（显示未揭示杯真实度数），默认 false。'},
+            },
+            'additionalProperties': False,
+        },
     },
     {
         'name': 'execute_action',
-        'description': '执行一个 canonical 动作（来自 ai_decide 的返回）。支持 lock、reroll、play_card(仅查验)、end_cards、choose_glass、accept_rule。内部通过 UE4SS 直调，不模拟鼠标键盘。',
-        'inputSchema': {'type': 'object', 'properties': {
-            'action': {'type': 'object', 'description': '动作 JSON，例如 {"action":"choose_glass","cup":0}；需与当前阶段匹配并合法。'}},
-            'required': ['action'], 'additionalProperties': False},
+        'description': '执行一个动作（短指令如 select_cup_1 / play_card_1_target_2，或 canonical JSON）。支持全部酒诡卡、多目标、弃牌、草稿/选杯/规则页、女神侧 rank_cups、跳过/选项。内部通过 UE4SS 直调，不模拟鼠标键盘。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'action': {'type': 'object', 'description': '动作 JSON，例如 {"action":"choose_glass","cup":0}；需与当前阶段匹配并合法。'},
+                'side': {'type': 'string', 'enum': ['player', 'goddess'], 'description': '可选：按哪一侧视角校验和执行，默认 player。'},
+            },
+            'required': ['action'],
+            'additionalProperties': False,
+        },
     },
     {
         'name': 'get_rulebook',
@@ -57,28 +75,33 @@ def call_tool(name: str, args: dict) -> dict:
             return _text_result('游戏桥未连接：请确认游戏已启动、已进入对局、UE4SS 已加载 DGAIBridge。', True)
         if st.get('_age', 99) > 4.0:
             return _text_result(f'状态已过期 {st.get("_age")} 秒：请保持对局画面并确认 mod 在运行。', True)
-        ps = visible_prompt_state(st, {'cups_known': args.get('cups_known')})
+        ps = visible_prompt_state(st, {'cups_known': args.get('cups_known')}, side=args.get('side') or 'player', peek=bool(args.get('peek')))
         ps['state_age_seconds'] = st.get('_age')
         return _json_result(ps)
     if name == 'ai_decide':
         st = bridge.read_state()
         if not st or not st.get('ok') or st.get('_age', 99) > 4.0:
             return _text_result('游戏桥未连接或状态过期。', True)
-        planner = Planner(cfg)
-        action = planner.decide(st, {'cups_known': args.get('cups_known')})
-        return _json_result({'action': action, 'visible_state': visible_prompt_state(st, {'cups_known': args.get('cups_known')})})
+        side = args.get('side') or 'player'
+        planner = Planner(cfg, side=side)
+        action = planner.decide(st, {'cups_known': args.get('cups_known')}, side=side, peek=bool(args.get('peek')))
+        return _json_result({'action': action, 'visible_state': visible_prompt_state(st, {'cups_known': args.get('cups_known')}, side=side)})
     if name == 'execute_action':
         st = bridge.read_state()
         if not st or not st.get('ok') or st.get('_age', 99) > 4.0:
             return _text_result('游戏桥未连接或状态过期。', True)
+        side = args.get('side') or 'player'
         act = args.get('action')
-        ok, why, norm = validate_action(st, act)
+        if isinstance(act, str):
+            from .dsl import parse_decision
+            act, _how = parse_decision(act)
+        ok, why, norm = validate_action(st, act, side=side)
         if not ok:
             return _text_result('动作被护栏拒绝：' + why, True)
         logs = []
         from .controller import BridgeController
         ctrl = BridgeController(cfg, lambda k, d: logs.append(str(d)) if k == 'log' else None)
-        ok_exec = ctrl._execute_action(st, norm, 0)
+        ok_exec = ctrl._execute_action(st, norm, 0, side=side)
         return _json_result({'executed': bool(ok_exec), 'action': norm, 'log': logs})
     return _text_result('未知工具：' + name, True)
 

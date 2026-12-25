@@ -3,7 +3,7 @@
 import os, sys, shutil, subprocess, time, ctypes, json, re, threading
 from pathlib import Path
 APP_NAME = '酒诡 AI 桥'
-VERSION = '2.2.0'
+VERSION = '3.0.0'
 
 def resource_root() -> Path:
     if getattr(sys, 'frozen', False):
@@ -84,7 +84,7 @@ def make_shortcut(lnk: Path, target: Path, workdir: Path, icon: Path | None, des
     except Exception:
         return False
 
-def install(target: Path, log, shortcuts=True, launch=False):
+def install(target: Path, log, shortcuts=True, launch=False, sync_game=True):
     payload = resource_root() / 'payload'
     if not (payload / 'DGAIBridge.exe').exists():
         raise RuntimeError('安装包数据缺失（payload/DGAIBridge.exe）')
@@ -101,8 +101,9 @@ def install(target: Path, log, shortcuts=True, launch=False):
     else:
         shutil.copyfile(payload / 'config.json', old_cfg)
     log('程序文件复制完成。')
-    game = find_game_dir()
-    sync_mod(game, log)
+    game = find_game_dir() if sync_game else None
+    if sync_game:
+        sync_mod(game, log)
     try:
         cfg = json.loads(old_cfg.read_text(encoding='utf-8'))
         if game: cfg.setdefault('game', {})['install_dir'] = str(game)
@@ -114,7 +115,10 @@ def install(target: Path, log, shortcuts=True, launch=False):
     if shortcuts:
         desk = known_folder(0x10) / '酒诡AI桥.lnk'
         start = known_folder(0x02) / '酒诡AI桥.lnk'
-        ok1 = make_shortcut(desk, exe, target, target / 'app_icon.ico' if (target / 'app_icon.ico').exists() else None, '酒诡 AI 桥 - 对抗酒鬼女神的酒诡')
+        ic = target / 'app_icon.ico'
+        if not ic.exists():
+            ic = target / 'docs' / 'app_icon.ico'
+        ok1 = make_shortcut(desk, exe, target, ic if ic.exists() else None, '酒诡 AI 桥 - 对抗酒鬼女神的酒诡')
         make_shortcut(start, exe, target, None, '酒诡 AI 桥')
         log('桌面快捷方式：' + ('已创建' if ok1 else '创建失败（可在程序目录手动启动）'))
     log('安装完成。')
@@ -188,12 +192,13 @@ def main():
         try: target = Path(args[args.index('--target') + 1])
         except Exception: pass
     no_shortcut = '--no-shortcut' in args
+    no_mod = '--no-mod' in args
     if silent:
         logpath = Path(os.environ.get('TEMP', '.')) / 'dgai_install.log'
         lines = []
         def log(s): lines.append(str(s))
         try:
-            install(target, log, shortcuts=not no_shortcut, launch=False)
+            install(target, log, shortcuts=not no_shortcut, launch=False, sync_game=not no_mod)
             log('OK')
             code = 0
         except Exception as e:

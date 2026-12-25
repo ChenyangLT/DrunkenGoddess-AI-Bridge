@@ -11,6 +11,122 @@ local function log(msg)
     if f then f:write(os.date("%H:%M:%S ") .. tostring(msg) .. "\n"); f:close() end
 end
 log("DGAI loading")
+local GODDESS_MODE = false
+local GODDESS_TARGET = nil
+local GODDESS_ORDER = nil
+local PENDING_INTERACT = nil
+local objname, getf, call
+local function nav_btn_visible(o)
+    local v = false
+    pcall(function() v = o:IsVisible() == true end)
+    return v
+end
+local function press_visible_text(text)
+    local n = 0
+    local all = PF.Conn.FindAll("UINavComponent")
+    for _, o in ipairs(all) do
+        if PF.Conn.IsValid(o) and nav_btn_visible(o) then
+            local txt = ftext(getf(o, "NavText")) or ftext(getf(o, "Text")) or ""
+            if txt ~= "" and string.find(txt, text, 1, true) then
+                local ok, r = pcall(function() return o.OnPressed:Broadcast() end)
+                log(string.format("uipress '%s' on '%s' -> %s %s", text, tostring(txt), tostring(ok), tostring(r)))
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+local function request_skip()
+    local n = 0
+    for _, sk in ipairs(PF.Conn.FindAll("BCS_SkipButton")) do
+        if PF.Conn.IsValid(sk) and nav_btn_visible(sk) then
+            local ok, r = pcall(function() return call(sk, "BCS_OnSkipRequested") end)
+            log("skip BCS_OnSkipRequested -> " .. tostring(ok) .. " " .. tostring(r))
+            local ok2, r2 = pcall(function() return call(sk, "RequestSkip", "DGAI") end)
+            log("skip RequestSkip -> " .. tostring(ok2) .. " " .. tostring(r2))
+            n = n + 1
+        end
+    end
+    if n == 0 then n = press_visible_text("跳过") end
+    return n
+end
+local function install_bridge_hooks()
+    local function raw(x)
+        if x == nil then return nil end
+        local ok, v = pcall(function() return x:get() end)
+        if ok then return v end
+        return x
+    end
+    local function post(ctx, handler, playerArg, bartenderArg)
+        local ok, err = pcall(function()
+            local glasses = PF.Game.GetGlasses()
+            local b = raw(bartenderArg) or PF.Game.GetBartender()
+            local bname = objname(b)
+            log("HOOK BartenderSelectGlass post mode=" .. tostring(GODDESS_MODE) .. " target=" .. tostring(GODDESS_TARGET) .. " bartender=" .. tostring(bname))
+            local chosen, chosenName
+            for i, g in ipairs(glasses) do
+                local sel = getf(g, "SelectedBy")
+                local sn = objname(sel)
+                log(string.format("  glass[%d] sel=%s empty=%s", i-1, tostring(sn), tostring(getf(g, "empty"))))
+                if bname and sn == bname then chosen = g; chosenName = i-1 end
+            end
+            if GODDESS_MODE and GODDESS_TARGET and chosenName and chosenName ~= (GODDESS_TARGET - 1) then
+                local g = glasses[GODDESS_TARGET]
+                if PF.Conn.IsValid(g) and PF.Conn.IsValid(chosen) and PF.Conn.IsValid(b) then
+                    local okD, rD = pcall(function() chosen:Deselect() end)
+                    local okS, rS = pcall(function() g:Select(b) end)
+                    log(string.format("HOOK redirect %d -> %d deselect=%s/%s select=%s/%s", chosenName, GODDESS_TARGET-1, tostring(okD), tostring(rD), tostring(okS), tostring(rS)))
+                end
+            end
+        end)
+        if not ok then log("HOOK post error: " .. tostring(err)) end
+    end
+    local pre = function(ctx, handler, playerArg, bartenderArg)
+        -- no-op pre-hook; redirect happens in post
+    end
+    local ok, id, pid = pcall(RegisterHook, "/Script/Bacchus.BCS_BartenderSelectGlassAlgorithmDataAsset:SelectGlass", pre, post)
+    local r = id
+    log("hook BCS_BartenderSelectGlassAlgorithmDataAsset -> " .. tostring(ok) .. " " .. tostring(r))
+    local redirecting = false
+    local function gpre(ctx, selectorArg)
+    end
+    local function gpost(ctx, selectorArg)
+        local ok2, err = pcall(function()
+            local g = ctx:get()
+            local sel = raw(selectorArg)
+            local sn = objname(sel) or ""
+            log("HOOK Glass.Select post sel=" .. sn .. " glass=" .. tostring(getf(g, "GlassLabel")))
+            if redirecting or not GODDESS_MODE or not GODDESS_TARGET then return end
+            local isBart = false
+            if sn:find("BP_BT", 1, true) or sn:find("Bartender", 1, true) then isBart = true end
+            if not isBart then return end
+            local bart = sel
+            local glasses = PF.Game.GetGlasses()
+            local target, targetIdx = nil, nil
+            if GODDESS_ORDER then
+                for _, oi in ipairs(GODDESS_ORDER) do
+                    local gg = glasses[oi]
+                    if PF.Conn.IsValid(gg) and gg ~= g then
+                        local s2 = getf(gg, "SelectedBy")
+                        local empty2 = getf(gg, "empty")
+                        if s2 == nil and empty2 ~= true then target = gg; targetIdx = oi - 1; break end
+                    end
+                end
+            elseif GODDESS_TARGET then
+                target = glasses[GODDESS_TARGET]; targetIdx = GODDESS_TARGET - 1
+            end
+            if not PF.Conn.IsValid(target) or target == g then return end
+            redirecting = true
+            local okD, rD = pcall(function() g:Deselect() end)
+            local okS, rS = pcall(function() target:Select(bart) end)
+            redirecting = false
+            log(string.format("HOOK Glass.Select redirect %s -> target %s deselect=%s/%s select=%s/%s", objname(g), tostring(targetIdx), tostring(okD), tostring(rD), tostring(okS), tostring(rS)))
+        end)
+        if not ok2 then log("HOOK Glass.Select post error: " .. tostring(err)) end
+    end
+    local okG, gid, gpid = pcall(RegisterHook, "/Script/Bacchus.BCS_Glass:Select", gpre, gpost)
+    log("hook BCS_Glass:Select -> " .. tostring(okG) .. " " .. tostring(gid) .. " " .. tostring(gpid))
+end
 local function ftext(v)
     if v == nil then return nil end
     local ok, s = pcall(function() return v:ToString() end)
@@ -30,19 +146,19 @@ local function arr_items(arr)
     end
     return out
 end
-local function objname(o)
+objname = function(o)
     if o == nil then return nil end
     local ok, s = pcall(function() return o:GetFullName() end)
     return ok and tostring(s) or nil
 end
-local function getf(o, k)
+getf = function(o, k)
     local ok, v = pcall(function() return o[k] end)
     if ok then return v end
     ok, v = pcall(function() return PF.Values.Get(o, k) end)
     if ok then return v end
     return nil
 end
-local function call(o, name, ...)
+call = function(o, name, ...)
     local args = table.pack(...)
     local ok, r = pcall(function() return PF.Conn.Call(o, name, table.unpack(args, 1, args.n)) end)
     if not ok then return false, tostring(r) end
@@ -171,8 +287,9 @@ local function glass_list(sub, include_hidden)
             else
                 entry.name = nil; entry.alcohol = nil
             end
+            entry.true_name = nm
             entry.special = special; entry.mult = mult
-            entry.true_alcohol = (include_hidden and not (known or opened)) and eff or nil
+            entry.true_alcohol = eff
         end
         out[#out+1] = entry
     end
@@ -259,6 +376,13 @@ local function build_state()
     local hcw_vis = false
     if PF.Conn.IsValid(hcw) then pcall(function() hcw_vis = hcw:IsVisible() == true end) end
     st.handcards_visible = hcw_vis
+    st.discard_mode = false
+    st.discard_selected = 0
+    if PF.Conn.IsValid(hcw) then
+        st.discard_mode = getf(hcw, "bDiscardMode") == true
+        local ds = getf(hcw, "DiscardSelection")
+        if PF.Conn.IsValid(ds) then st.discard_selected = #arr_items(getf(ds, "SelectedItems")) end
+    end
     if hcw_vis then
         local comp = getf(hcw, "CurrentComponent")
         st.card_focus = objname(comp)
@@ -425,12 +549,208 @@ local function process_commands()
             else log("no DrinkerSkill") end
         elseif cmd == "select_glass" or cmd == "select_cup" then
             local idx = tonumber(a1) or 0
+            if a2 ~= nil then GODDESS_TARGET = (tonumber(a2) or 0) + 1; log("select_glass: goddess target=" .. tostring(GODDESS_TARGET)) end
             local glasses = PF.Game.GetGlasses()
             local g = glasses[idx + 1]
             if PF.Conn.IsValid(g) then
                 local ok, r = call(g, "Select", player)
                 log(string.format("select_glass %d -> %s %s", idx, tostring(ok), tostring(r)))
             else log("glass not found") end
+        elseif cmd == "godmode" then
+            GODDESS_MODE = (a1 == "1" or a1 == "true")
+            log("godmode=" .. tostring(GODDESS_MODE))
+        elseif cmd == "godtarget" then
+            GODDESS_TARGET = (tonumber(a1) or 0) + 1
+            log("godtarget=" .. tostring(GODDESS_TARGET))
+        elseif cmd == "godorder" then
+            GODDESS_ORDER = {}
+            for n in string.gmatch(a1 or "", "%d+") do GODDESS_ORDER[#GODDESS_ORDER+1] = (tonumber(n) or 0) + 1 end
+            log("godorder=" .. tostring(a1))
+        elseif cmd == "goddess_select" then
+            local idx = tonumber(a1) or 0
+            local glasses = PF.Game.GetGlasses()
+            local g = glasses[idx + 1]
+            local bart = PF.Game.GetBartender()
+            if PF.Conn.IsValid(g) and PF.Conn.IsValid(bart) then
+                local ok, r = call(g, "Select", bart)
+                log(string.format("goddess_select %d -> %s %s", idx, tostring(ok), tostring(r)))
+            else log("goddess_select: glass/bartender not found") end
+        elseif cmd == "goddess_attrs" then
+            local glasses = PF.Game.GetGlasses()
+            for i, g in ipairs(glasses) do
+                if PF.Conn.IsValid(g) then
+                    log(string.format("glass[%d] selectableByScript=%s knownPlayer=%s knownBart=%s opened=%s selectedBy=%s bFocus=%s", i-1, tostring(getf(g,"bSelectableByScript")), tostring(getf(g,"bIsKnownToPlayer")), tostring(getf(g,"bIsKnownToBartender")), tostring(getf(g,"bIsOpenedToPlayer")), tostring(objname(getf(g,"SelectedBy"))), tostring(getf(g,"bIsFocusing"))))
+                end
+            end
+        elseif cmd == "glass_selectable" then
+            local idx = tonumber(a1) or 0
+            local val = (a2 ~= "0")
+            local glasses = PF.Game.GetGlasses()
+            local g = glasses[idx + 1]
+            if PF.Conn.IsValid(g) then
+                local ok, r = pcall(function() g.bSelectableByScript = val end)
+                log(string.format("glass_selectable %d=%s -> %s %s", idx, tostring(val), tostring(ok), tostring(r)))
+            else log("glass_selectable: not found") end
+        elseif cmd == "godinfo" then
+            for _, cls in ipairs({"BCS_BartenderSelectGlassAlgorithmDataAsset", "BartenderSelectGlassAlgorithmDataAsset"}) do
+                local objs = PF.Conn.FindAll(cls)
+                log("class " .. cls .. " count=" .. tostring(#objs))
+                for i = 1, math.min(#objs, 3) do log("  obj " .. tostring(objname(objs[i])) .. " class=" .. tostring(objname(objs[i]:GetClass()))) end
+            end
+        elseif cmd == "skip" then
+            local n = request_skip()
+            log("skip requested n=" .. tostring(n))
+        elseif cmd == "advance" then
+            local n = 0
+            for _, pc in ipairs(PF.Conn.FindAll("UINavPCComponent")) do
+                if PF.Conn.IsValid(pc) then
+                    local ok, r = pcall(function() return pc:SimulateSelect() end)
+                    log("advance SimulateSelect -> " .. tostring(ok) .. " " .. tostring(r))
+                    n = n + 1
+                end
+            end
+            if n == 0 then n = press_visible_text("继续") + press_visible_text("下一步") + press_visible_text("OK") + press_visible_text("确定") end
+            log("advance n=" .. tostring(n))
+        elseif cmd == "uipress" then
+            local n = press_visible_text(a1 or "")
+            log("uipress n=" .. tostring(n) .. " text=" .. tostring(a1))
+        elseif cmd == "searchinfo" then
+            local ss = PF.Conn.FindFirst("BCS_SearchModeSubsystem") or PF.Conn.FindFirst("SearchModeSubsystem")
+            log("search subsystem=" .. tostring(objname(ss)))
+            if PF.Conn.IsValid(ss) then
+                local cur = getf(ss, "CurrentInteractingObject")
+                log("search current=" .. tostring(objname(cur)) .. " won=" .. tostring(getf(ss, "bIsWon")) .. " event=" .. tostring(getf(ss, "bIsEventScene")))
+                for i, ob in ipairs(arr_items(getf(ss, "InteractObjects"))) do
+                    local tn = ""
+                    local okT, t = pcall(function() return call(ob, "GetInteractActionText") end)
+                    if okT then tn = ftext(t) or tostring(t or "") end
+                    log(string.format("  interact[%d] %s text=%s focused=%s interacted=%s", i-1, tostring(objname(ob)), tostring(tn), tostring(getf(ob, "bIsFocused")), tostring(getf(ob, "bIsInteracted"))))
+                end
+                local sp = getf(ss, "SearchModePlayer")
+                local okp, p = pcall(function() return sp:get() end)
+                if okp then sp = p end
+                log("search player=" .. tostring(objname(sp)))
+                if PF.Conn.IsValid(sp) then
+                    local okL, loc = pcall(function() return sp:K2_GetActorLocation() end)
+                    if okL and loc then log(string.format("search player loc x=%s y=%s z=%s", tostring(loc.X), tostring(loc.Y), tostring(loc.Z))) end
+                end
+            end
+        elseif cmd == "interact" then
+            local ss = PF.Conn.FindFirst("BCS_SearchModeSubsystem") or PF.Conn.FindFirst("SearchModeSubsystem")
+            local target = nil
+            if PF.Conn.IsValid(ss) then
+                target = getf(ss, "CurrentInteractingObject")
+                if not PF.Conn.IsValid(target) and a1 then
+                    target = arr_items(getf(ss, "InteractObjects"))[(tonumber(a1) or 0) + 1]
+                end
+                if not PF.Conn.IsValid(target) then
+                    -- prefer a not-yet-interacted object whose action text is 交谈; else nearest
+                    local sp = getf(ss, "SearchModePlayer")
+                    local okp, p = pcall(function() return sp:get() end)
+                    if okp then sp = p end
+                    local best, bestd = nil, nil
+                    local talk = nil
+                    local ploc = nil
+                    if PF.Conn.IsValid(sp) then
+                        local okL, pl = pcall(function() return sp:K2_GetActorLocation() end)
+                        if okL then ploc = pl end
+                    end
+                    for _, ob in ipairs(arr_items(getf(ss, "InteractObjects"))) do
+                        if getf(ob, "bIsInteracted") ~= true then
+                            local tn = ftext(getf(ob, "InteractActionText")) or ""
+                            if not talk and (string.find(tn, "交谈") or string.find(tn, "交谈")) then talk = ob end
+                            local okO, ol = pcall(function() return ob:K2_GetActorLocation() end)
+                            if ploc and okO and ol then
+                                local dx, dy, dz = ploc.X - ol.X, ploc.Y - ol.Y, ploc.Z - ol.Z
+                                local d = dx * dx + dy * dy + dz * dz
+                                if not bestd or d < bestd then best, bestd = ob, d end
+                            else
+                                if not best then best = ob end
+                            end
+                        end
+                    end
+                    target = talk or best or arr_items(getf(ss, "InteractObjects"))[1]
+                end
+            end
+            if PF.Conn.IsValid(target) then
+                local ok1, r1 = call(target, "SetCanInteract", true)
+                local ok2, r2 = call(target, "Interacted")
+                log(string.format("interact target=%s set=%s/%s fired=%s/%s", tostring(objname(target)), tostring(ok1), tostring(r1), tostring(ok2), tostring(r2)))
+            else log("interact: no interact object") end
+        elseif cmd == "interactinfo" then
+            local ss = PF.Conn.FindFirst("BCS_SearchModeSubsystem") or PF.Conn.FindFirst("SearchModeSubsystem")
+            if PF.Conn.IsValid(ss) then
+                local sp = getf(ss, "SearchModePlayer")
+                local okp, p = pcall(function() return sp:get() end)
+                if okp then sp = p end
+                local okL, pl = pcall(function() return sp:K2_GetActorLocation() end)
+                log(string.format("iinfo player=%s loc=%s,%s,%s current=%s", tostring(objname(sp)), tostring(pl and pl.X), tostring(pl and pl.Y), tostring(pl and pl.Z), tostring(objname(getf(ss, "CurrentInteractingObject")))))
+                for i, ob in ipairs(arr_items(getf(ss, "InteractObjects"))) do
+                    local okO, ol = pcall(function() return ob:K2_GetActorLocation() end)
+                    local d = -1
+                    if okL and okO and pl and ol then
+                        local dx, dy, dz = pl.X - ol.X, pl.Y - ol.Y, pl.Z - ol.Z
+                        d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    end
+                    local tn = ftext(getf(ob, "InteractActionText")) or ""
+                    local fn = ftext(getf(ob, "FocusingText")) or ""
+                    log(string.format("  ii[%d] %s dist=%.0f action=%s focus=%s interacted=%s focused=%s", i-1, tostring(objname(ob)), d, tostring(tn), tostring(fn), tostring(getf(ob, "bIsInteracted")), tostring(getf(ob, "bIsFocused"))))
+                end
+            else log("interactinfo: no subsystem") end
+        elseif cmd == "walk_interact" then
+            local ss = PF.Conn.FindFirst("BCS_SearchModeSubsystem") or PF.Conn.FindFirst("SearchModeSubsystem")
+            if not PF.Conn.IsValid(ss) then log("walk_interact: no subsystem") else
+                local sp = getf(ss, "SearchModePlayer")
+                local okp, p = pcall(function() return sp:get() end)
+                if okp then sp = p end
+                local want = a1 or "交谈"
+                local idx = a2 and tonumber(a2) or nil
+                local objs = arr_items(getf(ss, "InteractObjects"))
+                local target = nil
+                if idx then target = objs[idx + 1] end
+                if not PF.Conn.IsValid(target) then
+                    for _, ob in ipairs(objs) do
+                        local tn = ftext(getf(ob, "InteractActionText")) or ""
+                        if getf(ob, "bIsInteracted") ~= true and tn ~= "" and (want == "" or string.find(tn, want, 1, true)) then target = ob; break end
+                    end
+                end
+                if not PF.Conn.IsValid(target) then
+                    target = getf(ss, "CurrentInteractingObject")
+                end
+                if PF.Conn.IsValid(target) and PF.Conn.IsValid(sp) then
+                    local okL, pl = pcall(function() return sp:K2_GetActorLocation() end)
+                    local okO, ol = pcall(function() return target:K2_GetActorLocation() end)
+                    local moved = false
+                    if okL and okO and pl and ol then
+                        local dx, dy = pl.X - ol.X, pl.Y - ol.Y
+                        local d = math.sqrt(dx * dx + dy * dy)
+                        if d < 0.01 then dx, dy, d = 1, 0, 1 end
+                        local dest = 130
+                        pl.X = ol.X + dx / d * dest
+                        pl.Y = ol.Y + dy / d * dest
+                        local okM, rm = pcall(function() return sp:K2_SetActorLocation(pl, false, {}, true) end)
+                        moved = okM and rm ~= false
+                        log(string.format("walk_interact moved=%s (%s) from dist=%.0f to=(%.1f,%.1f,%.1f) target=%s",
+                            tostring(moved), tostring(rm), d, pl.X, pl.Y, pl.Z, tostring(objname(target))))
+                    else log("walk_interact: cannot read locations") end
+                    PENDING_INTERACT = { obj = target, ticks = 4 }
+                else log("walk_interact: target or player not found") end
+            end
+        elseif cmd == "walktest" then
+            local ss = PF.Conn.FindFirst("BCS_SearchModeSubsystem")
+            if PF.Conn.IsValid(ss) then
+                local sp = getf(ss, "SearchModePlayer")
+                local okp, p = pcall(function() return sp:get() end)
+                if okp then sp = p end
+                if PF.Conn.IsValid(sp) then
+                    local okL, pl = pcall(function() return sp:K2_GetActorLocation() end)
+                    log(string.format("walktest loc=%s pos=%.1f,%.1f,%.1f", tostring(okL), pl and pl.X or -1, pl and pl.Y or -1, pl and pl.Z or -1))
+                    local ok1, r1 = pcall(function() return sp:K2_SetActorLocation(pl, false, {}, true) end)
+                    log("walktest K2_SetActorLocation -> " .. tostring(ok1) .. " " .. tostring(r1))
+                    local ok2, r2 = pcall(function() return sp:SetActorLocation(pl, false, {}, true) end)
+                    log("walktest SetActorLocation -> " .. tostring(ok2) .. " " .. tostring(r2))
+                else log("walktest: player invalid") end
+            else log("walktest: no subsystem") end
         elseif cmd == "end_cards" then
             local w = PF.Conn.FindFirst("BCS_HandCardsWidget")
             local right = w and getf(w, "WB_ChoiseHandItem_Right")
@@ -629,6 +949,36 @@ local function process_commands()
                 local ok, r = pcall(function() return card.OnSelected:Broadcast(card) end)
                 log(string.format("play_card %d -> %s %s", idx, tostring(ok), tostring(r)))
             else log("play_card: card widget not found") end
+        elseif cmd == "discard" then
+            local idx = tonumber(a1) or 0
+            local hw = PF.Conn.FindFirst("BCS_HandCardsWidget")
+            local hwfull = hw and (tostring(objname(hw)):match("%s(.+)$")) or ""
+            local n = #arr_items(getf(prog, "CurrentSkillItems"))
+            local raw = PF.Conn.FindAll("WB_MainGame_SkillCard_C") or {}
+            local arr = {}
+            for _, c in ipairs(raw) do
+                local full = tostring(objname(c)):match("%s(.+)$") or ""
+                local suffix = full:match("Card_(%d+)$")
+                if PF.Conn.IsValid(c) and hwfull ~= "" and full:sub(1, #hwfull + 1) == hwfull .. "." and suffix then
+                    local num = tonumber(suffix); local boxnum = math.floor(num / 10); local i = num % 10
+                    if boxnum == n and i >= 1 and i <= n then arr[i] = c end
+                end
+            end
+            table.sort(arr, function(x, y)
+                local xn = tostring(objname(x) or ""); local yn = tostring(objname(y) or "")
+                local xi = tonumber(xn:match("Card_(%d+)")) or 0; local yi = tonumber(yn:match("Card_(%d+)")) or 0
+                return xi < yi
+            end)
+            local card = arr[idx + 1]
+            log(string.format("discard idx=%d cards=%d mode=%s target=%s", idx, #arr, tostring(getf(hw, "bDiscardMode")), tostring(objname(card))))
+            if PF.Conn.IsValid(card) then
+                local ok, r = call(hw, "HandleDiscardCardSelected", card)
+                log(string.format("discard select -> %s %s", tostring(ok), tostring(r)))
+            else log("discard: card widget not found") end
+        elseif cmd == "discard_confirm" then
+            local hw = PF.Conn.FindFirst("BCS_HandCardsWidget")
+            local ok, r = call(hw, "ConfirmDiscard")
+            log(string.format("discard_confirm -> %s %s", tostring(ok), tostring(r)))
         elseif cmd == "fnparams" then
             local cls = PF.Conn.StaticFind(a1 or "/Script/UINavigation.UINavPCComponent")
             local target = a2
@@ -760,6 +1110,18 @@ LoopAsync(250, function()
     busy = true
     ExecuteInGameThread(function()
         local ok, err = pcall(function()
+            if PENDING_INTERACT then
+                PENDING_INTERACT.ticks = PENDING_INTERACT.ticks - 1
+                if PENDING_INTERACT.ticks <= 0 then
+                    local ob = PENDING_INTERACT.obj
+                    PENDING_INTERACT = nil
+                    if PF.Conn.IsValid(ob) then
+                        local ok1, r1 = call(ob, "SetCanInteract", true)
+                        local ok2, r2 = call(ob, "Interacted")
+                        log(string.format("walk_interact fire %s set=%s/%s fired=%s/%s", tostring(objname(ob)), tostring(ok1), tostring(r1), tostring(ok2), tostring(r2)))
+                    end
+                end
+            end
             process_commands()
             local st = build_state()
             PF.IPC.WriteState(STATE, st)
@@ -768,4 +1130,5 @@ LoopAsync(250, function()
         busy = false
     end)
 end)
+install_bridge_hooks()
 log("DGAI loop started")
